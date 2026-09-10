@@ -1,11 +1,47 @@
 Package: DEA
+Version: 1.0.0
+Date: 2026-08-28
+Title: Data Envelopment Analysis
 Type: Package
-Title: Data Envelopment Analysis.
-Version: 0.1-2
-Date: 2008-02-18
-Author: Zuleyka Diaz-Martinez, Jose Fernandez-Menendez.
-Maintainer: Zuleyka Diaz-Martinez <zuleyka@ccee.ucm.es>
-Description: Performs some basic models of Data Envelopment Analysis, both in multiplier and envelopment form.
+Authors@R: c(person("David", "Bernstein",
+                     email = "davebernstein1@gmail.com", role = c("aut", "cre"),
+                     comment = c(ORCID = "0000-0002-2267-5741")),
+             person("Zuleyka", "Diaz-Martinez", role = "aut"),
+             person("Jose", "Fernandez-Menendez", role = "aut"))
+Maintainer: David Bernstein <davebernstein1@gmail.com>
+Description: Nonparametric efficiency measurement by data envelopment analysis.
+    Provides radial (Charnes-Cooper-Rhodes and Banker-Charnes-Cooper) technical
+    efficiency under constant, variable, non-increasing and non-decreasing
+    returns to scale, the slacks-based measure of Tone (2001), the additive
+    model of Charnes and others (1985), and the directional distance function
+    of Chambers, Chung and Fare (1996), all through one interface and one
+    result object.  Efficiency estimates are accompanied by peers, slacks,
+    returns-to-scale classification, scale efficiency and the optimal
+    multipliers, and by bias-corrected estimates and confidence intervals from
+    the smoothed homogeneous bootstrap of Simar and Wilson (1998).  Where
+    prices are known, cost, revenue and Nerlovian profit efficiency separate
+    the technical component from the allocative one; where they are not,
+    cross-efficiency with the secondary goals of Doyle and Green (1994) ranks
+    units that a self-appraisal leaves tied.  This package succeeds the
+    archived 'DEA' package of Diaz-Martinez and Fernandez-Menendez (2008).
+Suggests: knitr, rmarkdown, testthat (>= 3.0.0), Benchmarking, DJL,
+        parallel, grDevices
+Imports: lpSolveAPI, stats, graphics, utils
+Depends: R (>= 4.0.0)
 License: GPL (>= 2)
-Notes:  This work has been partially supported by Ministerio de Educacion y Ciencia of Spain through "Jose Castillejo" scholarship obtained by Zuleyka Diaz Martinez. C code that performs the Simplex algorithm comes from the GNU Linear Programming Kit v. 4.8, available at http://www.gnu.org/software/glpk/. Many thanks to its author Andrew Makhorin (mao@gnu.org). According to the usual practice in statistics, in this package each row in the data matrices containing the inputs and outputs corresponds to an observation and each column to a variable. They are the transposed of X and Y matrices used in Cooper, W. W., Seiford, L. M. and Tone, K.  (2007): "Data envelopment analysis: a comprehensive text with models, applications, references and DEA-solver software". Second edition. Springer. New York. This is a preliminar package. Any comments and suggestions are welcome.
-Packaged: Mon Feb 18 23:52:25 2008; pepe
+Language: en-US
+URL: https://www.davidharrybernstein.com/software,
+        https://github.com/davidhbernstein/DEA
+BugReports: https://github.com/davidhbernstein/DEA/issues
+LazyLoad: yes
+LazyData: true
+NeedsCompilation: no
+VignetteBuilder: knitr
+Config/testthat/edition: 3
+Packaged: 2026-08-28 16:56:57 UTC; davidbernstein
+Author: David Bernstein [aut, cre] (ORCID:
+    <https://orcid.org/0000-0002-2267-5741>),
+  Zuleyka Diaz-Martinez [aut],
+  Jose Fernandez-Menendez [aut]
+Repository: CRAN
+Date/Publication: 2026-09-10 08:40:02 UTC
