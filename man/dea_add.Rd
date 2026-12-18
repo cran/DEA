@@ -12,7 +12,7 @@ dea_add(x, y, data = NULL,
         measure = c("ram", "mip", "unweighted"),
         rts = c("vrs", "crs", "nirs", "ndrs"),
         peers = TRUE, scaling = TRUE,
-        xref = NULL, yref = NULL, dataref = NULL)
+        xref = NULL, yref = NULL, dataref = NULL, \dots)
 }
 \arguments{
 \item{x, y, data}{Inputs and outputs, in any of the forms accepted by
@@ -22,9 +22,11 @@ be strictly positive, because it divides each slack by the DMU's own level.}
 \describe{
   \item{\code{"ram"}}{Range Adjusted Measure (Cooper, Park and Pastor 1999).
   Each slack is divided by the range of its variable across the reference set,
-  and by \eqn{p + q}. Units invariant, and the reported score
-  \eqn{\rho = 1 - \mbox{objective}} lies in \eqn{[0, 1]}, because no slack
-  can exceed its variable's range. The default.}
+  and by \eqn{p + q}. Units invariant, and under \code{rts = "vrs"} the
+  reported score \eqn{\rho = 1 - \mbox{objective}} lies in \eqn{[0, 1]},
+  because no slack can exceed its variable's range. Under the other
+  technologies a scaled peer can lie outside the observed ranges, so a score
+  can fall below 0; \code{dea_add()} warns when one does. The default.}
   \item{\code{"mip"}}{Measure of Inefficiency Proportions. Each slack is
   divided by the evaluated DMU's own level of that variable, and by
   \eqn{p + q}. Units invariant, and at most 1 --- but \strong{not bounded
@@ -42,6 +44,7 @@ option --- the measure is defined on a convex technology.}
 \code{scaling} is ignored for \code{measure = "unweighted"}: that measure is
 defined on the caller's units, so rescaling the columns would change the
 answer rather than leave it alone.}
+\item{\dots}{Not used. Present only so that arguments written for another DEA package -- \code{RTS}, \code{ORIENTATION}, \code{SLACK}, \code{DUAL}, \code{DIRECT}, \code{XREF} from \pkg{Benchmarking}, \code{model} from \pkg{rDEA}, \code{maxslack} or \code{dmu_ref} from \pkg{deaR} -- stop with an error that gives this package's spelling, rather than R's bare \dQuote{unused argument}.}
 }
 \value{
 An object of class \code{"dea"} with \code{model = "additive"} and the chosen
@@ -111,6 +114,8 @@ identical(unname(a$efficient), unname(r$efficient))
 ## RAM is units invariant; the unweighted model is not.
 x2 <- x; x2[, 1] <- x2[, 1] * 1000
 max(abs(dea_add(x2, y, measure = "ram")$eff - dea_add(x, y, measure = "ram")$eff))
-max(abs(dea_add(x2, y, measure = "unweighted")$eff -
-        dea_add(x, y, measure = "unweighted")$eff))
+## dea_add() warns about the column spread here, which is the point being
+## shown, so the warning is silenced in this example only.
+suppressWarnings(max(abs(dea_add(x2, y, measure = "unweighted")$eff -
+                         dea_add(x, y, measure = "unweighted")$eff)))
 }

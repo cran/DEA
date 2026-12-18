@@ -62,15 +62,13 @@ test_that("RAM and MIP are units invariant; the unweighted model is not", {
   expect_equal(unname(a$efficient), unname(b$efficient))
 })
 
-test_that("the unweighted total matches Benchmarking::dea.add", {
-  skip_if_not_installed("Benchmarking")
-  d <- toy(n = 40, p = 2, q = 2, seed = 8)
-  alias <- c(crs = "crs", vrs = "vrs", nirs = "drs", ndrs = "irs")
-  for (rts in names(alias)) {
+test_that("the unweighted total matches dea.add's recorded answers", {
+  d   <- toy(n = 40, p = 2, q = 2, seed = 8)
+  ref <- ref_values("additive_Benchmarking.csv")
+  for (rts in c("crs", "vrs", "nirs", "ndrs")) {
     ours <- dea_add(d$x, d$y, measure = "unweighted", rts = rts, scaling = FALSE)
-    th <- suppressWarnings(Benchmarking::dea.add(d$x, d$y, RTS = alias[[rts]]))
-    expect_equal(as.numeric(ours$eff), as.numeric(th$sum), tolerance = 1e-7,
-                 info = rts)
+    r <- ref[ref$rts == rts, ]; r <- r[order(r$dmu), ]
+    expect_equal(as.numeric(ours$eff), r$sum, tolerance = 1e-7, info = rts)
   }
 })
 
@@ -124,22 +122,33 @@ test_that("fitted() lands on the frontier for the additive model", {
 })
 
 
-test_that("an extreme column spread warns rather than failing quietly", {
+test_that("an extreme column spread warns, and the DMU is recovered not lost", {
   ## The unweighted measure is solved in the caller's units by design, so a
-  ## wide spread conditions the program badly. On this design one DMU fails
-  ## numerically outright -- which must be reported as a conditioning problem,
-  ## NOT as the point lying outside the technology.
+  ## wide spread conditions the program badly. On this design DMU 35 gives
+  ## lpSolve status 5 on the REUSED program.
+  ##
+  ## Until the retry was added it was reported NA and the run warned that it
+  ## had FAILED NUMERICALLY. That was a recoverable failure presented as an
+  ## unrecoverable one: the program solves on a fresh object, and the answer it
+  ## gives is right. Solved independently under four lpSolve scaling modes
+  ## (none/geometric/curtisreid/extreme) the objective is 8e-9 to 2.5e-8 --
+  ## zero to within the noise this spread produces -- and the DMU is efficient.
+  ##
+  ## What must NOT be lost is the conditioning warning itself. The user still
+  ## needs to know the measure is a poor choice at this spread; they simply do
+  ## not also lose a DMU over it.
   d <- toy(n = 40, p = 2, q = 1)
   xw <- d$x; xw[, 1] <- xw[, 1] * 1000
-  ## Two distinct warnings, and both matter: one says the measure is a poor
-  ## choice at this spread, the other says a specific DMU could not be solved.
   ww <- testthat::capture_warnings(f <- dea_add(xw, d$y, measure = "unweighted"))
   expect_true(any(grepl("span a factor", ww)))
-  expect_true(any(grepl("FAILED NUMERICALLY", ww)))
-  ## And the numerical failure is NOT reported as infeasibility -- that would
-  ## send the reader looking at their data instead of at the conditioning.
+  ## Recovered, not reported as a failure, and not reported as infeasibility --
+  ## that would send the reader looking at their data rather than the scaling.
+  expect_false(any(grepl("FAILED NUMERICALLY", ww)))
   expect_false(any(grepl("INFEASIBLE", ww)))
-  expect_true(any(is.na(f$eff)))
+  expect_false(any(is.na(f$eff)))
+  expect_true(all(f$status %in% c(0L, 1L)))
+  ## And the recovered value is the right one: zero objective, efficient.
+  expect_lt(abs(f$eff[35]), 1e-5)
   ## RAM normalizes the columns, so it is untroubled by the same data.
   expect_silent(g <- dea_add(xw, d$y, measure = "ram"))
   expect_true(all(is.finite(g$eff)))
@@ -157,4 +166,20 @@ test_that("a stray positional argument is refused, not silently absorbed", {
   ## A real data frame still works positionally.
   s <- dea_sim(30, p = 2, q = 1, seed = 2)
   expect_s3_class(dea(c("x1", "x2"), "y1", s$data), "dea")
+})
+
+## Regression tests for bugs fixed before 1.1.0 went to CRAN. See NEWS.md,
+## "Reliability".
+
+test_that("RAM warns when a non-vrs score falls below 0", {
+  x <- cbind(c(1, 10, 10)); y <- cbind(c(1, 1.5, 1.2))
+  msgs <- character()
+  withCallingHandlers(dea_add(x, y, measure = "ram", rts = "crs"),
+    warning = function(w) {
+      msgs <<- c(msgs, conditionMessage(w)); invokeRestart("muffleWarning")
+    })
+  expect_true(any(grepl("below 0", msgs)))
+  expect_no_warning(a <- suppressWarnings(
+    dea_add(toy()$x, toy()$y, measure = "ram", rts = "vrs")))
+  expect_true(all(a$eff >= 0 & a$eff <= 1))
 })

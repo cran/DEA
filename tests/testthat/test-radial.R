@@ -86,23 +86,64 @@ test_that("super-efficiency exceeds ordinary efficiency, and is NA when infeasib
   expect_false(any(is.na(supv$eff[ordv$eff < 1 - 1e-8])))
 })
 
-test_that("results agree with Benchmarking, which solves the same programs", {
-  skip_if_not_installed("Benchmarking")
-  d <- toy(n = 60, p = 2, q = 2, seed = 9)
-  alias <- c(crs = "crs", vrs = "vrs", nirs = "drs", ndrs = "irs", fdh = "fdh")
-  for (rts in names(alias)) {
+test_that("results agree with Benchmarking's recorded answers", {
+  d   <- toy(n = 60, p = 2, q = 2, seed = 9)
+  ref <- ref_values("radial_Benchmarking.csv")
+  for (rts in c("crs", "vrs", "nirs", "ndrs", "fdh")) {
     for (ori in c("in", "out")) {
-      ours   <- dea(d$x, d$y, rts = rts, orientation = ori, slack = FALSE)
-      theirs <- suppressWarnings(
-        Benchmarking::dea(d$x, d$y, RTS = alias[[rts]], ORIENTATION = ori))
-      expect_equal(unname(ours$eff), unname(theirs$eff), tolerance = 1e-7,
+      ours <- dea(d$x, d$y, rts = rts, orientation = ori, slack = FALSE)
+      r <- ref[ref$rts == rts & ref$orientation == ori, ]
+      r <- r[order(r$dmu), ]
+      expect_equal(unname(ours$eff), r$eff, tolerance = 1e-7,
                    info = paste(rts, ori))
     }
   }
-  ## Super-efficiency too, including which DMUs come back infeasible.
-  ours   <- dea(d$x, d$y, rts = "vrs", orientation = "in", super = TRUE)
-  theirs <- suppressWarnings(Benchmarking::sdea(d$x, d$y, RTS = "vrs", ORIENTATION = "in"))
-  expect_equal(unname(is.na(ours$eff)), unname(!is.finite(theirs$eff)))
-  ok <- is.finite(theirs$eff)
-  expect_equal(unname(ours$eff[ok]), unname(theirs$eff[ok]), tolerance = 1e-7)
+  ## Super-efficiency too, including which DMUs come back infeasible. They
+  ## report Inf where this package reports NA; what must match is WHICH units.
+  ours <- dea(d$x, d$y, rts = "vrs", orientation = "in", super = TRUE)
+  s <- ref_values("super_Benchmarking.csv"); s <- s[order(s$dmu), ]
+  expect_equal(unname(is.na(ours$eff)), !as.logical(s$feasible))
+  ok <- as.logical(s$feasible)
+  expect_equal(unname(ours$eff[ok]), s$eff[ok], tolerance = 1e-7)
+})
+
+## Regression tests for bugs fixed before 1.1.0 went to CRAN. See NEWS.md,
+## "Reliability".
+
+test_that("`efficient` does not depend on the units of the data", {
+  s <- dea_sim(50, p = 2, q = 2, returns = 0.8, seed = 1)
+  for (o in c("in", "out")) for (r in c("crs", "vrs")) {
+    a <- dea(s$x, s$y, rts = r, orientation = o)
+    b <- dea(s$x * 1000, s$y * 1000, rts = r, orientation = o)
+    expect_identical(unname(a$efficient), unname(b$efficient))
+  }
+})
+
+test_that("super-efficiency marks the efficient DMUs", {
+  s <- dea_sim(30, p = 1, q = 1, returns = 0.8, seed = 3)
+  for (r in c("crs", "vrs")) {
+    plain <- dea(s$x, s$y, rts = r, slack = FALSE)
+    sup <- suppressWarnings(dea(s$x, s$y, rts = r, super = TRUE))
+    expect_true(any(sup$efficient))
+    expect_identical(unname(sup$efficient), unname(plain$efficient))
+  }
+})
+
+test_that("FDH ties do not hide a dominating peer", {
+  f <- suppressWarnings(dea(c(1, 1, 2, 3), c(1, 2, 1, 3), rts = "fdh"))
+  ## DMU 1 uses the same input as DMU 2 and produces less.
+  expect_false(f$efficient[[1]])
+  expect_equal(f$slack_y[1, 1], 1)
+  expect_equal(unname(f$eff[1]), 1)
+})
+
+test_that("FDH reads a zero input as out of reach, not as 1e-12", {
+  xr <- cbind(c(1, 2, 3), c(1, 1, 2)); yr <- c(1, 2, 3)
+  f <- suppressWarnings(dea(cbind(2, 0), 1, rts = "fdh", xref = xr, yref = yr))
+  expect_true(is.na(f$eff))
+  expect_identical(f$status[[1]], 2L)
+  ## A peer that uses none of that input is still reachable.
+  xr2 <- cbind(c(1, 2, 3), c(0, 1, 2))
+  g <- suppressWarnings(dea(cbind(2, 0), 1, rts = "fdh", xref = xr2, yref = yr))
+  expect_equal(unname(g$eff), 0.5)
 })

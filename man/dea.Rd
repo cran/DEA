@@ -12,7 +12,7 @@ dea(x, y, data = NULL,
     orientation = c("in", "out"),
     slack = TRUE, super = FALSE, multipliers = FALSE,
     peers = TRUE, scaling = TRUE,
-    xref = NULL, yref = NULL, dataref = NULL)
+    xref = NULL, yref = NULL, dataref = NULL, \dots)
 }
 \arguments{
 \item{x}{Inputs, one row per decision-making unit (DMU) and one column per
@@ -64,9 +64,12 @@ slacks are returned in the original units either way.}
 \item{xref, yref}{An explicit reference technology: the DMUs that SPAN the
 frontier, where \code{x} and \code{y} are the DMUs SCORED against it. Both must
 be given together. Default \code{NULL} uses \code{x} and \code{y} themselves,
-which is ordinary DEA.}
+which is ordinary DEA. Columns are matched to \code{x} and \code{y} by name
+when their names are the same variables in another order, and by position
+when they share no names.}
 \item{dataref}{Data frame for \code{xref}/\code{yref} when those are given as
 names or formulas. Defaults to \code{data}.}
+\item{\dots}{Not used. Present only so that arguments written for another DEA package -- \code{RTS}, \code{ORIENTATION}, \code{SLACK}, \code{DUAL}, \code{DIRECT}, \code{XREF} from \pkg{Benchmarking}, \code{model} from \pkg{rDEA}, \code{maxslack} or \code{dmu_ref} from \pkg{deaR} -- stop with an error that gives this package's spelling, rather than R's bare \dQuote{unused argument}.}
 }
 \value{
 An object of class \code{"dea"}: a list whose components are
@@ -80,8 +83,31 @@ scale.}
 \code{NULL} when \code{slack = FALSE}.}
 \item{efficient}{Logical. Pareto-Koopmans efficiency when slacks were computed
 -- on the frontier radially AND with no slack left -- and radial efficiency
-otherwise.}
-\item{status}{Per-DMU \pkg{lpSolveAPI} return code; 0 is an optimal solve.}
+otherwise. Under \code{super = TRUE}, where no slacks are computed, it is the
+radial judgement on the super-efficiency scale (\code{eff >= 1} input-oriented,
+\code{eff <= 1} output-oriented), and \code{TRUE} where the program is
+infeasible, which there only an efficient DMU can be.}
+\item{status}{Per-DMU solver code: 0 an optimal solve, 2 an infeasible
+program, anything else a numerical failure. The three call for different
+responses -- nothing, a statement about the data, and a conditioning problem --
+and DMUs that are not solved are reported as \code{NA} with a warning saying
+which of the three it was. Under \code{rts = "fdh"} no linear program is
+solved, but the codes mean the same thing: a DMU with no dominating peer is
+reported as 2, so the field can be read the same way across every technology.}
+\item{mult_status}{The same, for the multiplier (dual) program, and present
+only when \code{multipliers = TRUE}. It is a \emph{separate} field because it
+can differ from \code{status}: the two are different linear programs, and a
+DMU whose score solved can still have weights that did not. Failures are
+reported with their own warning.
+
+The codes do not mean quite what they mean for the envelopment program. If
+that program is feasible and bounded then strong duality makes its dual
+feasible and bounded too, so an infeasible dual is a contradiction rather than
+a statement about the data --- which is why the dual is retried on a fresh
+program where the envelopment sweep would not bother. The converse case is
+ordinary: under \code{super = TRUE} an infeasible envelopment program has an
+unbounded dual, and both are reported, one as \code{NA} score and the other as
+\code{NA} weights.}
 \item{x, y, xref, yref}{The data, as coerced.}
 \item{n, nref, p, q}{Counts of evaluated DMUs, reference DMUs, inputs and
 outputs.}

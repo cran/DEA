@@ -4,6 +4,7 @@
 \alias{dea_profit}
 \alias{print.dea_price}
 \alias{summary.dea_price}
+\alias{plot.dea_price}
 \alias{efficiency.dea_price}
 \alias{fitted.dea_price}
 \alias{peers.dea_price}
@@ -19,18 +20,20 @@ the prices it faces, and only a price-based measure sees that.
 dea_cost(x, y, w, data = NULL,
          rts = c("vrs", "crs", "nirs", "ndrs"),
          peers = TRUE, scaling = TRUE,
-         xref = NULL, yref = NULL, dataref = NULL)
+         xref = NULL, yref = NULL, dataref = NULL, \dots)
 
 dea_revenue(x, y, r, data = NULL,
             rts = c("vrs", "crs", "nirs", "ndrs"),
             peers = TRUE, scaling = TRUE,
-            xref = NULL, yref = NULL, dataref = NULL)
+            xref = NULL, yref = NULL, dataref = NULL, \dots)
 
 dea_profit(x, y, w, r, data = NULL,
-           direction = c("both", "in", "out", "unit", "mean"),
+           direction = c("both", "in", "out", "unit", "mean", "range"),
            rts = c("vrs", "nirs"),
            peers = TRUE, scaling = TRUE,
-           xref = NULL, yref = NULL, dataref = NULL)
+           xref = NULL, yref = NULL, dataref = NULL, \dots)
+
+\method{plot}{dea_price}(x, \dots)
 }
 \arguments{
 \item{x, y, data}{Inputs and outputs, in any of the forms accepted by
@@ -40,13 +43,22 @@ price list faced by every DMU, or an \eqn{n \times p} matrix or data frame with
 one row per DMU, or -- with \code{data} -- column names or a one-sided formula.
 All prices must be strictly positive. A bare vector is read as a shared price
 list, \emph{not} as one observation per DMU; when \eqn{n = p} makes the two
-readings indistinguishable, the call is refused rather than guessed.}
+readings indistinguishable, the call is refused rather than guessed. A named
+vector, or a matrix with column names, whose names are the input names in any
+order is matched to the inputs by name; names that match only some of them are
+an error, and unrelated names (or none) mean position order.}
 \item{r}{Output prices, in the same forms, with \eqn{q} in place of \eqn{p}.}
 \item{rts}{Returns to scale, as in \code{\link{dea}}. \code{dea_profit()}
 accepts only \code{"vrs"} and \code{"nirs"}; see \strong{Details}.}
 \item{direction}{For \code{dea_profit()}, the direction \eqn{g} the profit gap
-is normalized by, in the forms \code{\link{dea_ddf}} accepts.}
+is normalized by, in the forms \code{\link{dea_ddf}} accepts --- including
+\code{"range"}, which normalizes by the value of the distance to the ideal
+point. The one direction it cannot use is a zero one: the gap is divided by
+\eqn{w'g_x + r'g_y}, so a DMU at the ideal point, whose range direction is
+zero by construction, is an error here where \code{\link{dea_ddf}} answers it
+with \eqn{\beta = 0}.}
 \item{peers, scaling, xref, yref, dataref}{As in \code{\link{dea}}.}
+\item{\dots}{In \code{plot()}, passed to the underlying plotting call. In the fitting functions, not used: present only so that arguments written for another DEA package -- \code{RTS}, \code{ORIENTATION}, \code{SLACK}, \code{W} from \pkg{Benchmarking}, \code{model} from \pkg{rDEA}, \code{maxslack} from \pkg{deaR} -- stop with an error that gives this package's spelling, rather than R's bare \dQuote{unused argument}.}
 }
 \value{
 An object of class \code{"dea_price"}, a list whose components include:

@@ -45,7 +45,8 @@ dea_add <- function(x, y, data = NULL,
                     rts = c("vrs", "crs", "nirs", "ndrs"),
                     peers = TRUE,
                     scaling = TRUE,
-                    xref = NULL, yref = NULL, dataref = NULL) {
+                    xref = NULL, yref = NULL, dataref = NULL, ...) {
+  .dea_reject_dots(match.call(expand.dots = FALSE)$..., "dea_add", parent.frame())
 
   call <- match.call()
   measure <- .match_arg_ci(measure, c("ram", "mip", "unweighted"), "measure")
@@ -91,6 +92,17 @@ dea_add <- function(x, y, data = NULL,
   eff[is.finite(eff) & abs(eff - res$efficient_at) < .DEA_CONSTANTS$TOL_EFF] <-
     res$efficient_at
   names(eff) <- dmu
+  ## RAM's [0, 1] bound rests on no slack exceeding its variable's range, which
+  ## convexity guarantees and the crs, nirs and ndrs technologies do not: a
+  ## scaled-up peer can lie outside the observed range. A crs fit on three
+  ## DMUs scored -7.5 and -7.8 with nothing to say so.
+  if (identical(measure, "ram") && !identical(rts, "vrs") &&
+      any(eff < 0, na.rm = TRUE)) {
+    warning(sum(eff < 0, na.rm = TRUE), " DMU(s) have a RAM score below 0. ",
+            "RAM is bounded in [0, 1] only under rts = \"vrs\": under \"", rts,
+            "\" a slack can exceed its variable's range. Use rts = \"vrs\", ",
+            "or read these scores as a ranking only.", call. = FALSE)
+  }
 
   sx <- sweep(res$sx, 2L, sc$sx, "*")
   sy <- sweep(res$sy, 2L, sc$sy, "*")
@@ -158,21 +170,47 @@ dea_add <- function(x, y, data = NULL,
   sx <- matrix(NA_real_, n, p); sy <- matrix(NA_real_, n, q)
   L  <- if (peers) matrix(0, n, nr) else NULL
 
-  for (o in seq_len(n)) {
+  ## Point a program at DMU o. Factored out so the retry below repeats it
+  ## exactly: RAM and the unweighted model set their objective once outside the
+  ## loop, so a REBUILT program has to be given it again as well as the
+  ## right-hand side.
+  aim <- function(lp, o, fresh = FALSE) {
     if (identical(measure, "mip")) {
       xo <- pmax(X[o, ], .DEA_CONSTANTS$MIN_POS)
       yo <- pmax(Y[o, ], .DEA_CONSTANTS$MIN_POS)
       lpSolveAPI::set.objfn(lp, c(rep(0, nr), 1/((p + q) * xo), 1/((p + q) * yo)))
+    } else if (fresh) {
+      lpSolveAPI::set.objfn(lp, if (identical(measure, "ram"))
+        c(rep(0, nr), wx, wy) else c(rep(0, nr), rep(1, p + q)))
     }
     lpSolveAPI::set.rhs(lp, c(X[o, ], Y[o, ]), seq_len(p + q))
-    st[o] <- solve(lp)
+  }
+
+  fin <- .lp_final(X, Y, XR, YR)
+  for (o in seq_len(n)) {
+    aim(lp, o)
+    ## RETRY ON A FRESH LP, for the reason set out at length in .dea_radial():
+    ## the object is reused across all n DMUs and carries basis and
+    ## factorisation state, which for some right-hand sides is bad enough that
+    ## the solve gives up. Measured here: one DMU of 1200 under vrs returned
+    ## status 5 on the reused object and status 0 on a fresh one, five times
+    ## out of five. Without this it was reported NA -- a recoverable failure
+    ## presented as an unrecoverable one.
+    ##
+    ## This sweep used to carry its own two-stage copy of the retry, without the
+    ## scaling stage; it now uses the shared one. Infeasible (2) is final only
+    ## where it can be an answer -- see .lp_final().
+    r <- .lp_solve_retry(lp, function() {
+      l <- .lp_slack_build(XR, YR, rts)$lp; aim(l, o, fresh = TRUE); l },
+      final = fin)
+    st[o] <- r$status
     if (!st[o] %in% c(0L, 1L)) { eff[o] <- NA_real_; next }
-    z <- lpSolveAPI::get.objective(lp)
+    z <- lpSolveAPI::get.objective(r$lp)
     ## RAM and MIP are normalized so that the objective is an inefficiency
     ## share; the unweighted model has no such normalization and is reported
     ## as the raw total it is.
     eff[o] <- if (identical(measure, "unweighted")) z else 1 - z
-    v <- lpSolveAPI::get.variables(lp)
+    v <- lpSolveAPI::get.variables(r$lp)
     if (peers) L[o, ] <- v[seq_len(nr)]
     sx[o, ] <- v[nr + seq_len(p)]
     sy[o, ] <- v[nr + p + seq_len(q)]

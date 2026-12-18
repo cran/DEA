@@ -11,7 +11,7 @@ dea_sbm(x, y, data = NULL,
         rts = c("vrs", "crs", "nirs", "ndrs"),
         orientation = c("none", "in", "out"),
         peers = TRUE, scaling = TRUE,
-        xref = NULL, yref = NULL, dataref = NULL)
+        xref = NULL, yref = NULL, dataref = NULL, \dots)
 }
 \arguments{
 \item{x, y, data}{Inputs and outputs, in any of the forms accepted by
@@ -23,12 +23,17 @@ option -- the measure is defined on a convex technology.}
 together, as a ratio; \code{"in"} scores input slack only and \code{"out"}
 output slack only. All three return a score in \eqn{(0, 1]}.}
 \item{peers, scaling, xref, yref, dataref}{As in \code{\link{dea}}.}
+\item{\dots}{Not used. Present only so that arguments written for another DEA package -- \code{RTS}, \code{ORIENTATION}, \code{SLACK}, \code{DUAL}, \code{DIRECT}, \code{XREF} from \pkg{Benchmarking}, \code{model} from \pkg{rDEA}, \code{maxslack} or \code{dmu_ref} from \pkg{deaR} -- stop with an error that gives this package's spelling, rather than R's bare \dQuote{unused argument}.}
 }
 \value{
 An object of class \code{"dea"}, with the same components as
 \code{\link{dea}}'s return value; \code{eff} holds \eqn{\rho} and
-\code{model} is \code{"sbm"}. Slacks are always computed, so
-\code{efficient} is \code{eff == 1}.
+\code{model} is \code{"sbm"}. Slacks are always computed. \code{efficient}
+is Pareto-Koopmans efficiency: the same thing as \code{eff == 1} for the
+non-oriented measure, and stricter for an oriented one, which can score 1
+while slack remains on the side it does not measure. For an oriented fit the
+DMUs scoring 1 are checked against the non-oriented measure, and only the
+slacks on the measured side are reported.
 }
 \details{
 The non-oriented measure is

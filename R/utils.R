@@ -10,7 +10,25 @@
   TOL_LAMBDA = 1e-8,   ## a lambda below this is not a peer
   TOL_SLACK  = 1e-8,   ## a slack below this is zero
   LP_EPSEL   = 1e-12,  ## lpSolveAPI rounding epsilon
-  MIN_POS    = 1e-12   ## floor for a denominator that must be positive
+  MIN_POS    = 1e-12,  ## floor for a denominator that must be positive
+  ## Solver settings to try, in order, each on a FRESH program, when the plain
+  ## rebuild still fails. These are the second remedy, not a variant of the
+  ## first: rebuilding fixes the basis-state class and does nothing for this
+  ## one. "range" recovered all five cases observed in September, "mean" four,
+  ## which is the order of the first two.
+  ##
+  ## The PRIMAL SIMPLEX is last, added 2026-11-04. A sweep of 160,000 fits at
+  ## n = 50 left 3 DMUs unsolved after both scaling modes, all output-oriented
+  ## vrs and all undominated in every input -- the degenerate-vertex class --
+  ## plus a fourth found by horserace/rts_stat_rate.R (seed 41404). lpSolve's
+  ## default is the dual simplex in phase 1; switching both phases to primal
+  ## recovered all four, every scaling mode at most two. Each recovered value is
+  ## phi = 1, matching Benchmarking and the duality argument at
+  ## .lp_solve_retry(). It is last so that every case the scaling modes already
+  ## recovered gets exactly the answer it got before.
+  LP_FALLBACK = list(list(scaling = "range"),
+                     list(scaling = "mean"),
+                     list(simplextype = c("primal", "primal")))
 )
 
 `%||%` <- function(a, b) if (is.null(a)) b else a
@@ -39,7 +57,11 @@
 ## formula.  The formula/character forms exist so that a call reads like the
 ## rest of R's modelling code; the matrix form exists because that is what the
 ## DEA literature and every other DEA package use.
-.dea_matrix <- function(arg, data, what) {
+.dea_matrix <- function(arg, data, what, factors = FALSE) {
+  ## Checked here as well as in .dea_data(), so that every entry point that
+  ## reads x/y gets it: dea_rts(x, y, "out") used to put "out" in `data`,
+  ## ignore it, and silently run the input orientation.
+  .dea_check_data_arg(data)
   if (inherits(arg, "formula")) {
     if (is.null(data)) {
       stop("`", what, "` was given as a formula, which needs `data`.", call. = FALSE)
@@ -48,7 +70,19 @@
       stop("`", what, "` must be a ONE-sided formula such as ~ x1 + x2.", call. = FALSE)
     }
     tt <- stats::terms(arg, data = data)
-    m  <- stats::model.matrix(tt, data = as.data.frame(data))
+    ## na.pass, not the default na.omit: model.matrix() would otherwise drop
+    ## rows with a missing value without a word, so the fit silently had fewer
+    ## DMUs (or, with the NA in x only, failed on a row count). .dea_num()
+    ## below is where missing values are refused, with the reason.
+    mf <- stats::model.frame(tt, data = as.data.frame(data),
+                             na.action = stats::na.pass)
+    ## model.matrix() turns a factor or character variable into 0/1 dummy
+    ## columns, which DEA would then read as inputs or outputs in their own
+    ## right: ~ labor + region gave an input "regionWest" without a word.
+    ## Covariates for the second-stage regression are the exception: there
+    ## dummies are exactly what a factor should become.
+    if (!factors) .dea_refuse_nonnumeric(mf, what)
+    m  <- stats::model.matrix(tt, data = mf)
     m  <- m[, colnames(m) != "(Intercept)", drop = FALSE]
     if (!ncol(m)) stop("`", what, "` selected no variables.", call. = FALSE)
     return(.dea_num(m, what))
@@ -63,9 +97,9 @@
       stop("`", what, "`: column(s) not found in `data`: ",
            paste(miss, collapse = ", "), call. = FALSE)
     }
-    return(.dea_num(as.matrix(data[, arg, drop = FALSE]), what))
+    return(.dea_num(data[, arg, drop = FALSE], what))
   }
-  if (is.data.frame(arg)) return(.dea_num(as.matrix(arg), what))
+  if (is.data.frame(arg)) return(.dea_num(arg, what))
   if (is.vector(arg) && is.numeric(arg)) {
     return(.dea_num(matrix(arg, ncol = 1L, dimnames = list(names(arg), what)), what))
   }
@@ -75,6 +109,21 @@
 }
 
 .dea_num <- function(m, what) {
+  ## A data frame is converted column by column. as.matrix() on one with a
+  ## factor or character column makes the whole matrix character, formatting
+  ## the numeric columns to 7 significant digits on the way -- 2.123456789
+  ## became 2.123457 -- and a factor of codes became its labels.
+  if (is.data.frame(m)) {
+    .dea_refuse_nonnumeric(m, what)
+    ## Row names kept exactly as as.matrix() keeps them: DMU names when the
+    ## data frame has real ones, none when they are the automatic 1..n.
+    rn <- if (.row_names_info(m) > 0L) row.names(m) else NULL
+    m <- matrix(as.double(unlist(m, use.names = FALSE)), nrow(m), ncol(m),
+                dimnames = list(rn, names(m)))
+  } else if (!is.numeric(m) && !is.logical(m)) {
+    stop("`", what, "` is ", typeof(m), ", not numeric. Inputs and outputs ",
+         "must be numbers.", call. = FALSE)
+  }
   storage.mode(m) <- "double"
   if (!is.numeric(m) || any(!is.finite(m))) {
     stop("`", what, "` contains missing or non-finite values. DEA has no ",
@@ -87,9 +136,43 @@
   m
 }
 
+## Every column must be a number. A factor, a character column or a date is
+## refused by name rather than coerced: coercion either fails later with a
+## message about missing values, or succeeds and gives the wrong data.
+.dea_refuse_nonnumeric <- function(df, what) {
+  ok <- vapply(df, function(v) (is.numeric(v) || is.logical(v)) &&
+                 !is.factor(v) && !inherits(v, c("Date", "POSIXt", "difftime")),
+               logical(1))
+  if (!all(ok)) {
+    bad <- names(df)[!ok]
+    stop("`", what, "` has non-numeric column(s): ",
+         paste(bad, collapse = ", "), " (",
+         paste(vapply(df[!ok], function(v) class(v)[1L], ""), collapse = ", "),
+         "). ",
+         if (identical(what, "z"))
+           "Pass `z` as a one-sided formula to enter a factor as dummy variables."
+         else
+           paste0("Inputs and outputs must be numbers; a factor or character ",
+                  "column is not turned into codes or dummy variables. Convert ",
+                  "it explicitly or leave it out."), call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
 ## Shared validation for every entry point.  `require_positive` is model
 ## specific: radial DEA tolerates zeros, the slacks-based measure divides by
 ## the DMU's own levels and does not.
+## The shape half of .dea_check(), for the entry points that allow data of
+## either sign and so skip the rest.
+.dea_check_rows <- function(X, Y, xname = "x", yname = "y") {
+  if (nrow(X) != nrow(Y)) {
+    stop("`", xname, "` and `", yname, "` describe different numbers of DMUs (",
+         nrow(X), " vs ", nrow(Y), ").", call. = FALSE)
+  }
+  if (nrow(X) < 1L) stop("No DMUs supplied.", call. = FALSE)
+  invisible(TRUE)
+}
+
 .dea_check <- function(X, Y, require_positive = FALSE, model = "dea") {
   model <- if (is.null(model)) "dea" else model
   if (nrow(X) != nrow(Y)) {
@@ -148,10 +231,34 @@
   list(X = sweep(X, 2L, sx, "/"), Y = sweep(Y, 2L, sy, "/"), sx = sx, sy = sy)
 }
 
-.dea_dmu_names <- function(X, Y) {
+.dea_dmu_names <- function(X, Y, what = NULL) {
   nm <- rownames(X) %||% rownames(Y)
-  if (is.null(nm)) as.character(seq_len(nrow(X))) else nm
+  if (is.null(nm)) return(as.character(seq_len(nrow(X))))
+  if (!is.null(what)) .dea_warn_dup_names(nm, what)
+  nm
 }
+
+## Every table a fit returns (scores, peers, lambdas, slacks, targets) labels
+## units by name, so two units with one name cannot be told apart in them.
+## The fit itself is unaffected, so this warns rather than stops.
+.dea_warn_dup_names <- function(nm, what) {
+  dup <- unique(nm[duplicated(nm)])
+  if (!length(dup)) return(invisible(NULL))
+  shown <- utils::head(dup, 3L)
+  more <- if (length(dup) > 3L) paste0(" and ", length(dup) - 3L, " more") else ""
+  warning(warningCondition(paste0(
+    "Unit names repeat in `", what, "`: ",
+    paste0("\"", shown, "\"", collapse = ", "), more,
+    ". Results label units by name, so units that share a name cannot ",
+    "be told apart in the scores, peers or lambdas. Give each unit its ",
+    "own name, for example with make.unique()."), class = "dea_dup_names"))
+  invisible(NULL)
+}
+
+## For a refit on data the caller has already checked (and warned about).
+.dea_quiet_dup_names <- function(expr)
+  withCallingHandlers(expr, dea_dup_names = function(w)
+    invokeRestart("muffleWarning"))
 
 
 ## The evaluated set faces a weaker standard than the reference set: it does
@@ -190,11 +297,13 @@
     stop("`", what, "` must be a single value; got ", length(arg), ".", call. = FALSE)
   }
   a <- tolower(as.character(arg))
-  if (identical(what, "rts") && a %in% names(.RTS_ALIAS)) a <- .RTS_ALIAS[[a]]
+  ## "h0" names a technology too -- dea_rts_test(h0 = "drs") must mean the
+  ## same restriction as rts = "drs" and not an unrecognised choice.
+  if (what %in% c("rts", "h0") && a %in% names(.RTS_ALIAS)) a <- .RTS_ALIAS[[a]]
   hit <- match(a, tolower(choices))
   if (is.na(hit)) {
     stop("`", what, "` must be one of ", paste0("\"", choices, "\"", collapse = ", "),
-         "; got \"", arg, "\".", call. = FALSE)
+         "; got \"", arg, "\".", .dea_value_hint(arg, choices, what), call. = FALSE)
   }
   choices[hit]
 }
@@ -203,13 +312,56 @@
 ## an infeasible program and 5 for a numerical failure, and they call for
 ## opposite responses: infeasibility is a statement about the data, numerical
 ## failure is a statement about the conditioning of the program.
-.dea_report_unsolved <- function(status, n, self_ref, model) {
+## The multiplier (dual) sweep's own reporter. Separate from
+## .dea_report_unsolved() because the dual's failure modes do not mean what the
+## envelopment program's mean, and reusing that wording would say the wrong
+## thing: there is no "combination of reference DMUs" at issue here, and an
+## UNBOUNDED dual is the documented super-efficiency result rather than a
+## fault.
+##
+## `env_status` is passed so that the documented case can be recognised rather
+## than assumed. Under super-efficiency the envelopment program can be
+## genuinely INFEASIBLE (status 2) -- removing a DMU from its own reference set
+## can leave nothing that dominates it -- and its score is NA for that reason.
+## The dual of that program has no bounded optimum, so it does not solve
+## either, and warning about it would be noise about an answer the user has
+## already been given.
+##
+## The solver does not name that case consistently: it reports the unbounded
+## dual as 3 for some DMUs and as 5 for others, and repeated rebuilds do not
+## move it (measured: one DMU gave 5 on five successive fresh objects, with
+## its envelopment program infeasible every time). So the mask is on the
+## PAIRING -- any dual failure whose envelopment program was infeasible --
+## rather than on the status code, which would be reading meaning into a label
+## the solver does not use consistently.
+##
+## The pairing is checked rather than assumed: a dual that fails where the
+## envelopment program SOLVED is a real inconsistency, and is still reported.
+.dea_report_mult_unsolved <- function(status, env_status, n, super) {
+  bad <- !status %in% c(0L, 1L)
+  if (super) bad <- bad & env_status != 2L
+  if (!any(bad)) return(invisible(NULL))
+  warning(sum(bad), " of ", n, " DMU(s) returned NA MULTIPLIERS: the dual ",
+          "program did not solve (lpSolve status ",
+          paste(sort(unique(status[bad])), collapse = "/"),
+          "). The efficiency scores are unaffected -- they come from the ",
+          "envelopment program, which has its own `status`. This one is in ",
+          "`mult_status`. A dual reported infeasible where the envelopment ",
+          "program solved contradicts strong duality and means the program ",
+          "could not be solved reliably at these magnitudes; rescale the ",
+          "columns.", call. = FALSE)
+  invisible(NULL)
+}
+
+.dea_report_unsolved <- function(status, n, self_ref, model,
+                                 requires = "some convex combination of the reference DMUs") {
   n_inf <- sum(status == 2L)
-  n_num <- sum(!status %in% c(0L, 1L, 2L))
+  n_unb <- sum(status == 3L)
+  n_num <- sum(!status %in% c(0L, 1L, 2L, 3L))
   if (n_inf > 0L) {
     warning(n_inf, " of ", n, " DMU(s) gave an INFEASIBLE program and are ",
-            "reported as NA. ", model, " needs some convex combination of the ",
-            "reference DMUs to weakly dominate the evaluated point in every ",
+            "reported as NA. ", model, " needs ", requires,
+            " to weakly dominate the evaluated point in every ",
             "input and every output; a point outside the estimated technology ",
             "has none. ",
             if (!self_ref)
@@ -217,13 +369,74 @@
             else "On a self-referenced fit this is unusual -- check `status`.",
             call. = FALSE)
   }
+  ## Status 3 is lpSolve's UNBOUNDED, a statement about the data rather than
+  ## a conditioning problem. It used to be reported as a numerical failure,
+  ## which sent the user to rescale columns: the usual cause is an evaluated
+  ## DMU with zero in every output, scored output-oriented against an external
+  ## reference set, whose outputs can be scaled up without limit.
+  if (n_unb > 0L) {
+    warning(n_unb, " of ", n, " DMU(s) gave an UNBOUNDED program (lpSolve ",
+            "status 3) and are reported as NA. The score can grow without ",
+            "limit; the usual cause is an evaluated DMU with zero in every ",
+            "output, scored output-oriented, so no expansion of its outputs ",
+            "ever reaches the frontier.", call. = FALSE)
+  }
   if (n_num > 0L) {
     warning(n_num, " of ", n, " DMU(s) FAILED NUMERICALLY (lpSolve status ",
-            paste(sort(unique(status[!status %in% c(0L, 1L, 2L)])), collapse = "/"),
+            paste(sort(unique(status[!status %in% c(0L, 1L, 2L, 3L)])), collapse = "/"),
             ") and are reported as NA. This is a conditioning problem, not a ",
             "statement about the data: it means the linear program could not ",
             "be solved reliably at these magnitudes. Rescale the columns, or ",
             "use a measure that normalizes them.", call. = FALSE)
   }
   invisible(NULL)
+}
+
+## Line up a per-variable argument (prices, a direction) with the variables by
+## its names, when it has them. Positional order was once the only reading, and
+## names were overwritten afterwards, so c(capital = 5, labor = 1) against
+## inputs (labor, capital) silently priced labor at 5. Names that are a
+## permutation of the variables are honoured; names that match only some of
+## them are refused; names unrelated to the variables (or none) leave the
+## positional reading alone, which is what the documentation promises.
+.align_by_name <- function(M, varnames, what, label) {
+  nm <- colnames(M)
+  if (is.null(nm) || is.null(varnames) || anyDuplicated(varnames)) return(M)
+  if (setequal(nm, varnames) && !anyDuplicated(nm)) {
+    return(M[, match(varnames, nm), drop = FALSE])
+  }
+  if (length(intersect(nm, varnames))) {
+    stop("`", what, "` is named, but its names (", paste(nm, collapse = ", "),
+         ") do not match the ", label, " (", paste(varnames, collapse = ", "),
+         ") one to one. Name every entry after its variable, or pass them ",
+         "unnamed in the variables' order.", call. = FALSE)
+  }
+  M
+}
+
+## Refuse a fit whose model the procedure would silently re-specify.
+##
+## dea_nd(), dea_wr() and dea_categorical() return class "dea" with model
+## "radial", so they passed the model check of every procedure that resamples
+## or re-solves a fit. But those procedures re-solve with the plain radial
+## program, which drops the non-discretionary marks, the weight restrictions or
+## the category nesting: the ladder of a dea_nd() fit started at its own score
+## and jumped on rung 1 to the UNRESTRICTED score, and dea_boot() bias-corrected
+## a dea_nd() score against a plain-DEA pseudo-frontier. Called after the model
+## check, before the self-reference check, so a categorical fit -- whose
+## self_ref is FALSE -- is told the real reason instead of being sent to drop
+## an `xref` it never had.
+.dea_require_plain_radial <- function(object, fn) {
+  kind <- if (inherits(object, "dea_nd")) "dea_nd" else
+          if (inherits(object, "dea_wr")) "dea_wr" else
+          if (inherits(object, "dea_categorical")) "dea_categorical" else NULL
+  if (is.null(kind)) return(invisible(NULL))
+  what <- switch(kind,
+    dea_nd = "non-discretionary variables",
+    dea_wr = "weight restrictions",
+    dea_categorical = "categorical reference sets")
+  stop(fn, "() supports fits from dea() only; this is a ", kind, "() fit. ",
+       "It would re-solve the model as plain radial DEA, dropping the ", what,
+       ", and report numbers for a different model than the one fitted.",
+       call. = FALSE)
 }

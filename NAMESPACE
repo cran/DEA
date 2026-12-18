@@ -1,5 +1,10 @@
-export(dea, dea_sbm, dea_ddf, dea_add, dea_rts, dea_boot, dea_sim, dea_rate,
+export(dea, dea_sbm, dea_ddf, dea_add, dea_rts, dea_rts_test, dea_boot,
+       dea_sim, dea_rate,
+       dea_panel, dea_malmquist, dea_wr, dea_cone, dea_reg, dea_undesirable,
+       dea_mult, dea_categorical, dea_nd, dea_weak, dea_subsample,
+       wr_bound, wr_ratio, wr_linear,
        dea_cost, dea_revenue, dea_profit, dea_cross,
+       dea_ladder, dea_window, dea_orderm, dea_orderalpha,
        efficiency, peers, slacks, multipliers)
 
 import("lpSolveAPI")
@@ -8,10 +13,12 @@ import("lpSolveAPI")
 ## generic the namespace cannot see fails at LOAD time, not at call time, with
 ## "object 'nobs' not found whilst loading namespace" -- so the package
 ## installs cleanly and then refuses to load.
-importFrom("stats", "IQR", "bw.SJ", "bw.nrd0", "bw.ucv", "fitted",
-                    "model.matrix", "nobs", "quantile", "rexp", "rnorm",
+importFrom("stats", "IQR", "bw.SJ", "bw.nrd0", "bw.ucv", "coef", "dnorm",
+                    "fitted", "lm.fit", "model.matrix", "nobs", "optim",
+                    "pnorm", "qnorm", "quantile", "rexp", "rnorm",
                     "runif", "sd", "terms")
-importFrom("graphics", "abline", "hist", "legend", "lines", "par")
+importFrom("graphics", "abline", "hist", "legend", "lines", "par",
+                      "points", "segments")
 importFrom("utils", "flush.console", "head")
 
 S3method(print,   dea)
@@ -38,8 +45,66 @@ S3method(efficiency,  dea_cross)
 S3method(multipliers, dea_cross)
 S3method(nobs,        dea_cross)
 
+S3method(print, dea_restriction)
+S3method(c,     dea_restriction)
+
+S3method(print,   dea_weak)
+
+S3method(print,   dea_nd)
+
+S3method(print,   dea_categorical)
+S3method(summary, dea_categorical)
+
+S3method(print,   dea_mult)
+S3method(summary, dea_mult)
+
+S3method(print,   dea_undesirable)
+
+S3method(print,   dea_wr)
+S3method(peers,   dea_wr)
+S3method(slacks,  dea_wr)
+
+S3method(print,   dea_reg)
+S3method(summary, dea_reg)
+S3method(nobs,    dea_reg)
+S3method(coef,    dea_reg)
+
+S3method(print,   dea_panel)
+S3method(summary, dea_panel)
+S3method(nobs,    dea_panel)
+
+S3method(print,   dea_malmquist)
+S3method(summary, dea_malmquist)
+S3method(nobs,    dea_malmquist)
+
+S3method(print,   dea_window)
+S3method(summary, dea_window)
+S3method(nobs,    dea_window)
+
+S3method(print,   dea_ladder)
+S3method(summary, dea_ladder)
+S3method(nobs,    dea_ladder)
+
 S3method(print,   dea_rts)
 S3method(summary, dea_rts)
+S3method(print,   dea_rts_test)
+S3method(summary, dea_rts_test)
+S3method(nobs,    dea_rts_test)
+S3method(print,   dea_subsample)
+S3method(summary, dea_subsample)
 S3method(print,   dea_boot)
 S3method(summary, dea_boot)
 S3method(print,   dea_sim)
+
+S3method(plot,    dea_boot)
+S3method(plot,    dea_rts)
+S3method(plot,    dea_cross)
+S3method(plot,    dea_price)
+S3method(plot,    dea_sim)
+S3method(plot,    dea_window)
+S3method(plot,    dea_ladder)
+S3method(print,      dea_partial)
+S3method(summary,    dea_partial)
+S3method(plot,       dea_partial)
+S3method(efficiency, dea_partial)
+S3method(nobs,       dea_partial)

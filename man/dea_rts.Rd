@@ -2,6 +2,7 @@
 \alias{dea_rts}
 \alias{print.dea_rts}
 \alias{summary.dea_rts}
+\alias{plot.dea_rts}
 \title{Scale efficiency and returns to scale}
 \description{
 Fit the constant-, variable- and non-increasing-returns technologies to the
@@ -11,10 +12,11 @@ scale.
 }
 \usage{
 dea_rts(x, y, data = NULL, orientation = c("in", "out"), tol = 1e-6,
-        scaling = TRUE)
+        scaling = TRUE, \dots)
 
 \method{print}{dea_rts}(x, \dots)
 \method{summary}{dea_rts}(object, \dots)
+\method{plot}{dea_rts}(x, \dots)
 }
 \arguments{
 \item{x, y, data}{Inputs and outputs, in any of the forms accepted by
@@ -27,7 +29,7 @@ a tolerance; \code{1e-6} is loose relative to the solver and tight relative to
 any economically meaningful difference.}
 \item{scaling}{As in \code{\link{dea}}.}
 \item{object}{An object of class \code{"dea_rts"}.}
-\item{\dots}{Ignored.}
+\item{\dots}{In the methods, ignored. In the fitting functions, not used: present only so that arguments written for another DEA package -- \code{RTS}, \code{ORIENTATION}, \code{SLACK}, \code{W} from \pkg{Benchmarking}, \code{model} from \pkg{rDEA}, \code{maxslack} from \pkg{deaR} -- stop with an error that gives this package's spelling, rather than R's bare \dQuote{unused argument}.}
 }
 \value{
 An object of class \code{"dea_rts"} whose \code{table} component is a data
@@ -75,8 +77,11 @@ that matches the decision being made, and do not read the two tables against
 each other row by row.
 
 These are point estimates from an estimator with a known bias, and the
-classification inherits that. A formal test of constant returns needs a
-bootstrap; see Simar and Wilson (2002).
+classification inherits that: a DMU whose constant- and variable-returns scores
+differ by 0.001 is classified with exactly the confidence of one whose scores
+differ by 0.4. For a test of the sample as a whole, with a p-value attached, see
+\code{\link{dea_rts_test}} --- and read its warning about the input
+orientation, which applies to the \code{scale_eff} column here too.
 }
 \references{
 Coelli, T. J., Rao, D. S. P., O'Donnell, C. J. and Battese, G. E. (1998).
@@ -88,7 +93,8 @@ Fare, R., Grosskopf, S. and Lovell, C. A. K. (1994).
 Simar, L. and Wilson, P. W. (2002). Non-parametric tests of returns to scale.
 \emph{European Journal of Operational Research} 139, 115--132.
 }
-\seealso{\code{\link{dea}}, \code{\link{dea_boot}}}
+\seealso{\code{\link{dea_rts_test}} for the bootstrap test,
+\code{\link{dea}}, \code{\link{dea_boot}}}
 \examples{
 sim <- dea_sim(80, p = 1, q = 1, returns = 0.7, seed = 2)
 r <- dea_rts(sim$x, sim$y)

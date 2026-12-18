@@ -59,7 +59,8 @@
 dea_rts <- function(x, y, data = NULL,
                     orientation = c("in", "out"),
                     tol = 1e-6,
-                    scaling = TRUE) {
+                    scaling = TRUE, ...) {
+  .dea_reject_dots(match.call(expand.dots = FALSE)$..., "dea_rts", parent.frame())
 
   call <- match.call()
   orientation <- .match_arg_ci(orientation, c("in", "out"), "orientation")
@@ -68,7 +69,7 @@ dea_rts <- function(x, y, data = NULL,
   X <- .dea_matrix(x, data, "x")
   Y <- .dea_matrix(y, data, "y")
   .dea_check(X, Y)
-  dmu <- .dea_dmu_names(X, Y)
+  dmu <- .dea_dmu_names(X, Y, "x")
   n <- nrow(X); p <- ncol(X); q <- ncol(Y)
   sc <- .dea_scale(X, Y, scaling)
 

@@ -29,7 +29,8 @@ dea <- function(x, y, data = NULL,
                 multipliers = FALSE,
                 peers = TRUE,
                 scaling = TRUE,
-                xref = NULL, yref = NULL, dataref = NULL) {
+                xref = NULL, yref = NULL, dataref = NULL, ...) {
+  .dea_reject_dots(match.call(expand.dots = FALSE)$..., "dea", parent.frame())
 
   call <- match.call()
   rts <- .match_arg_ci(rts, c("vrs", "crs", "nirs", "ndrs", "fdh"), "rts")
@@ -55,12 +56,6 @@ dea <- function(x, y, data = NULL,
          "unimplemented.", call. = FALSE)
   }
 
-  out <- if (identical(rts, "fdh")) {
-    .dea_fdh(Xs, Ys, XRs, YRs, orientation, super, n, nr, p, q)
-  } else {
-    .dea_radial(Xs, Ys, XRs, YRs, rts, orientation, super, slack, peers, n, nr, p, q)
-  }
-
   ## The multiplier sweep is a second family of programs over the same
   ## technology, run only when asked for: it doubles the solve time and most
   ## callers want the score, not the prices that support it.
@@ -69,19 +64,82 @@ dea <- function(x, y, data = NULL,
                      sc$sx, sc$sy, d, colnames(X), colnames(Y))
   } else NULL
 
+  ## ONE PROGRAM INSTEAD OF TWO, WHEN NOTHING NEEDS THE SECOND. With
+  ## slack = FALSE and peers = FALSE nothing is read from the envelopment
+  ## program that the multiplier program does not also give: the score is its
+  ## optimal value, by strong duality, and sum_lambda is the sum of its dual
+  ## prices on the reference rows. Solving both was the one race this package
+  ## lost to Benchmarking::dea.dual (0.044 s against 0.021 s at n = 120,
+  ## p = 3, q = 2), which solves only the dual.
+  ##
+  ## The two optima agree to solver tolerance, not exactly -- measured at
+  ## about 1e-11 over all four technologies and both orientations -- so eff
+  ## can differ in the last digits from a fit that asks for peers.
+  ## test-multipliers.R pins that agreement. Super-efficiency is excluded:
+  ## there the dual failed on far more DMUs than the envelopment program in
+  ## testing, and an infeasible envelopment program is the documented answer
+  ## that only the envelopment status reports cleanly.
+  dual_only <- multipliers && !slack && !peers && !super &&
+               !identical(rts, "fdh")
+
+  out <- if (dual_only) {
+    ## `status` describes the envelopment program, as documented. Its dual is
+    ## UNBOUNDED (3) exactly when it is infeasible (2), which only an external
+    ## reference set can produce here.
+    est <- mult$status
+    est[est == 3L] <- 2L
+    list(eff = mult$eff, lambda = NULL, sx = NULL, sy = NULL,
+         status = est, sum_lambda = mult$sum_lambda)
+  } else if (identical(rts, "fdh")) {
+    .dea_fdh(Xs, Ys, XRs, YRs, orientation, super, n, nr, p, q)
+  } else {
+    .dea_radial(Xs, Ys, XRs, YRs, rts, orientation, super, slack, peers, n, nr, p, q)
+  }
+
   ## Snap to the boundary. A simplex solver returns 0.9999999998 where the
   ## answer is exactly 1, and leaving that in makes every downstream "is this
   ## DMU efficient" test a lottery.
+  ## Report DMUs that did not solve. dea() was the ONLY entry point that never
+  ## did this -- dea_sbm(), dea_add() and the price models all have called
+  ## .dea_report_unsolved() from the start -- so a numerical failure in the
+  ## radial path returned NA and said nothing.
+  ##
+  ## Under super-efficiency an infeasible program is the DOCUMENTED result, not
+  ## a fault: removing a DMU from its own reference set can leave nothing that
+  ## dominates it. Those are masked so the warning stays about real failures;
+  ## the NA is the signal there, and ?dea explains it.
+  rep_status <- out$status
+  if (super) rep_status[rep_status == 2L] <- 0L
+  ## Free disposal needs one dominating DMU, not a combination of them, and the
+  ## default wording would be wrong for it.
+  .dea_report_unsolved(rep_status, n, d$self, "dea",
+                       requires = if (identical(rts, "fdh"))
+                         "a single reference DMU" else
+                         "some convex combination of the reference DMUs")
+
+  ## The multiplier sweep has its own status, and until 1.0.3 nothing read it:
+  ## a dual that failed returned NA weights while `status` -- which describes
+  ## the ENVELOPMENT program -- kept saying 0. Same silent hole that
+  ## .dea_radial()'s stage two had.
+  ## On the dual-only path the score IS the multiplier program, so its
+  ## failures were already reported above as unsolved DMUs.
+  if (!is.null(mult) && !dual_only) {
+    .dea_report_mult_unsolved(mult$status, out$status, n, super)
+  }
+
   eff <- out$eff
   eff[is.finite(eff) & abs(eff - 1) < .DEA_CONSTANTS$TOL_EFF] <- 1
   names(eff) <- d$dmu
 
   sx <- out$sx; sy <- out$sy
   if (!is.null(sx)) {
-    sx <- sweep(sx, 2L, sc$sx, "*")   ## back into the caller's units
-    sy <- sweep(sy, 2L, sc$sy, "*")
+    ## The tolerance is applied in the SOLVER's units, before unscaling. Applied
+    ## after, it made `efficient` depend on the units of the data: multiplying
+    ## every column by 1000 turned 2 of 50 DMUs from efficient to not.
     sx[abs(sx) < .DEA_CONSTANTS$TOL_SLACK] <- 0
     sy[abs(sy) < .DEA_CONSTANTS$TOL_SLACK] <- 0
+    sx <- sweep(sx, 2L, sc$sx, "*")   ## back into the caller's units
+    sy <- sweep(sy, 2L, sc$sy, "*")
     dimnames(sx) <- list(d$dmu, colnames(X)); dimnames(sy) <- list(d$dmu, colnames(Y))
   }
   L <- out$lambda
@@ -96,9 +154,17 @@ dea <- function(x, y, data = NULL,
     lambda = L, sum_lambda = out$sum_lambda,
     slack_x = sx, slack_y = sy,
     ## Pareto-Koopmans efficiency: radially on the frontier AND no slack left.
-    efficient = if (is.null(sx)) eff == 1 else
-                  eff == 1 & rowSums(sx) <= .DEA_CONSTANTS$TOL_SLACK &
-                  rowSums(sy) <= .DEA_CONSTANTS$TOL_SLACK,
+    ## The slacks were zeroed in the solver's units above, so "no slack" is an
+    ## exact test here and does not move with the units of the data.
+    ## Under super-efficiency an efficient DMU scores past 1 (or its program is
+    ## infeasible), so eff == 1 marked none of them; there it is the radial
+    ## judgement, since no slacks are computed.
+    efficient = if (super) {
+                  e <- if (orientation == "in") eff >= 1 else eff <= 1
+                  e[is.na(eff) & out$status == 2L] <- TRUE
+                  e
+                } else if (is.null(sx)) eff == 1 else
+                  eff == 1 & rowSums(sx != 0) == 0 & rowSums(sy != 0) == 0,
     status = out$status,
     ## The multiplier form: v on the inputs, u on the outputs, u0 the
     ## returns-to-scale intercept. NULL unless multipliers = TRUE.
@@ -115,15 +181,44 @@ dea <- function(x, y, data = NULL,
 ## The LP sweep, in scaled coordinates.  Kept separate from dea() so that
 ## dea_boot() can call it directly on resampled reference sets without
 ## re-validating the data B times.
+## `nd` is NULL for the ordinary model, or a list of two logicals naming the
+## NON-DISCRETIONARY inputs and outputs. It reaches both stages and means
+## something slightly different in each, which is the part worth reading twice:
+## at stage one only the ORIENTED side is scaled, so only that side's mask
+## changes the radial score; at stage two both masks apply, because a slack the
+## DMU cannot act on should earn it no credit whichever way the program is
+## oriented. See ?dea_nd.
 .dea_radial <- function(Xs, Ys, XRs, YRs, rts, orientation, super, slack,
-                        peers, n, nr, p, q) {
+                        peers, n, nr, p, q, nd = NULL) {
+  fixed <- if (is.null(nd)) NULL else
+    if (identical(orientation, "in")) nd$x else nd$y
+  if (!is.null(fixed) && !any(fixed)) fixed <- NULL
   B   <- .lp_radial_build(XRs, YRs, rts, orientation)
   eff <- numeric(n); st <- integer(n)
   L   <- if (peers) matrix(0, n, nr) else NULL
   suml <- numeric(n)
+  ## Self-referenced and not super: status 2 is a solver failure, not an
+  ## answer. Where this was found is recorded at .lp_final().
+  final <- .lp_final(Xs, Ys, XRs, YRs, super)
 
   for (o in seq_len(n)) {
-    r <- .lp_radial_at(B, Xs, Ys, o, exclude = if (super) o else NULL)
+    ## Three stages, all in .lp_radial_solve(): the reused object, then a fresh
+    ## one, then a fresh one with a different scaling mode. An infeasible
+    ## program (status 2) is retried only where it cannot be an answer (see
+    ## .lp_final()) -- otherwise it is a statement about the data, and under
+    ## super-efficiency it is the expected one.
+    ##
+    ## Stage one DOES fail where stage two does; this file used to say it had
+    ## not been observed to, which was true only because nobody had looked with
+    ## a wide enough sweep. Measured afterwards: 1 fit in 480 on the default
+    ## Cobb-Douglas design at n = 400, p = 3, output-oriented vrs. Every case
+    ## found was a DMU that NO other DMU weakly dominates in all inputs, so the
+    ## feasible set is a sliver around the single vertex lambda = e_o, and the
+    ## rebuild alone cannot help -- a fresh object failed five times out of five
+    ## on the same program. See .lp_solve_retry().
+    r <- .lp_radial_solve(B, XRs, YRs, rts, orientation, Xs, Ys, o,
+                          exclude = if (super) o else NULL, fixed = fixed,
+                          final = final)
     eff[o] <- r$eff; st[o] <- r$status
     suml[o] <- if (all(is.na(r$lambda))) NA_real_ else sum(r$lambda)
     if (peers) L[o, ] <- r$lambda
@@ -135,13 +230,47 @@ dea <- function(x, y, data = NULL,
   ## statement about the observed technology.
   sx <- sy <- NULL
   if (slack && !super) {
-    S  <- .lp_slack_build(XRs, YRs, rts)
+    S  <- .lp_slack_build(XRs, YRs, rts, nd$x, nd$y)
     sx <- matrix(0, n, p); sy <- matrix(0, n, q)
     for (o in seq_len(n)) {
       if (!is.finite(eff[o])) { sx[o, ] <- NA_real_; sy[o, ] <- NA_real_; next }
       rhs_x <- if (orientation == "in") eff[o] * Xs[o, ] else Xs[o, ]
       rhs_y <- if (orientation == "in") Ys[o, ] else eff[o] * Ys[o, ]
-      z <- .lp_slack_at(S, rhs_x, rhs_y)
+      ## A non-discretionary row was never scaled by theta at stage one, so
+      ## stage two has to start from the DMU's own level rather than from the
+      ## radial projection. Using eff[o] * x here would ask the slack program to
+      ## reach a level the radial program never claimed was attainable.
+      if (!is.null(fixed)) {
+        if (orientation == "in") rhs_x[fixed] <- Xs[o, fixed]
+        else rhs_y[fixed] <- Ys[o, fixed]
+      }
+      z <- .lp_slack_solve(S, XRs, YRs, rts, rhs_x, rhs_y)
+      ## RETRY ON A FRESH LP. The single object is reused across all n DMUs and
+      ## only its right-hand side is rewritten -- that is where this package's
+      ## speed comes from -- but lpSolveAPI carries basis and factorisation
+      ## state along with it, and for some right-hand sides that inherited
+      ## state is bad enough that the solve gives up with status 5.
+      ##
+      ## It is not a tolerance problem and loosening epsel does not touch it:
+      ## of 56 failures on a 1200-DMU variable-returns fit, epsel from 1e-12 to
+      ## 1e-9 fixed one, every scaling mode fixed at most a quarter, and
+      ## guess.basis() fixed one -- while REBUILDING THE OBJECT fixed all 56.
+      ## So the state is the cause and a fresh object is the remedy.
+      ##
+      ## The cost is bounded by how often it happens: about 5% of DMUs at
+      ## n = 1200 under vrs, none at all under crs, and none at small n. Paying
+      ## a rebuild on those is far cheaper than rebuilding for everyone, which
+      ## is the alternative that would undo the design.
+      ## STAGE TWO'S STATUS HAS TO BE RECORDED. It was not, and the hole was
+      ## silent: a slack program that failed returned NA slacks while `status`
+      ## kept stage one's 0, no warning was raised, and `efficient` became NA
+      ## for that DMU with nothing to say why. Found when a 1200-DMU fit gave
+      ## one NA slack row that disappeared once the reference set was thinned --
+      ## i.e. it was a conditioning failure on the larger program all along.
+      ##
+      ## Stage one's status is kept where stage two succeeded, so a DMU that is
+      ## infeasible radially still reports 2 rather than being overwritten.
+      if (!z$status %in% c(0L, 1L)) st[o] <- z$status
       sx[o, ] <- z$sx; sy[o, ] <- z$sy
       ## Stage two's lambda is the one that survives a Pareto-Koopmans
       ## projection, so it replaces stage one's where both exist.
@@ -167,16 +296,50 @@ dea <- function(x, y, data = NULL,
   U  <- matrix(NA_real_, n, q)
   u0 <- rep(NA_real_, n)
   st <- integer(n)
+  ef <- sl <- rep(NA_real_, n)
   for (o in seq_len(n)) {
     r <- .lp_mult_at(M, Xs, Ys, o, exclude = if (super) o else NULL)
+    ## RETRY ON A FRESH LP, for the same reason stage two of .dea_radial()
+    ## does: the object is reused across all n DMUs and carries basis and
+    ## factorisation state, which for some DMUs is bad enough that the solve
+    ## gives up.
+    ##
+    ## NOTE WHAT IS RETRIED HERE AND NOT THERE. The envelopment path does NOT
+    ## retry an infeasible program, because infeasibility is an answer about
+    ## the data and under super-efficiency it is the expected one. In the DUAL
+    ## that reasoning inverts: if the envelopment program is feasible and
+    ## bounded then strong duality makes its dual feasible and bounded too, so
+    ## a dual reported INFEASIBLE is a contradiction rather than an answer, and
+    ## the dual of an infeasible envelopment program is UNBOUNDED (3), not
+    ## infeasible (2). So status 2 is retried here and status 3 is not an
+    ## error. Measured on a 40-DMU super-efficiency fit: four DMUs returned
+    ## status 2 on the reused object under crs, and a fresh object solved all
+    ## four to optimality.
+    ##
+    ## And then the same fallback settings as the envelopment ladder. Until
+    ## 2026-11-04 this stopped after the rebuild, and the degenerate-vertex DMU
+    ## that needs the primal simplex in the primal program (dea_sim(50, 2, 1,
+    ## returns = 1, seed = 41404), DMU 28) failed here too, with status 5.
+    if (!r$status %in% c(0L, 1L, 3L)) {
+      M2 <- .lp_mult_build(XRs, YRs, rts, orientation)
+      r  <- .lp_mult_at(M2, Xs, Ys, o, exclude = if (super) o else NULL)
+      for (opt in .DEA_CONSTANTS$LP_FALLBACK) {
+        if (r$status %in% c(0L, 1L, 3L)) break
+        M3 <- .lp_mult_build(XRs, YRs, rts, orientation)
+        .lp_control(M3$lp, opt)
+        r  <- .lp_mult_at(M3, Xs, Ys, o, exclude = if (super) o else NULL)
+      }
+    }
     V[o, ] <- r$v; U[o, ] <- r$u; u0[o] <- r$u0; st[o] <- r$status
+    ef[o] <- r$eff; sl[o] <- r$sum_lambda
   }
   V <- sweep(V, 2L, sx, "/")
   U <- sweep(U, 2L, sy, "/")
   dimnames(V) <- list(d$dmu, xnames)
   dimnames(U) <- list(d$dmu, ynames)
   names(u0) <- d$dmu
-  list(v = V, u = U, u0 = if (M$has0) u0 else NULL, status = st)
+  list(v = V, u = U, u0 = if (M$has0) u0 else NULL, status = st,
+       eff = ef, sum_lambda = sl)
 }
 
 .dea_fdh <- function(Xs, Ys, XRs, YRs, orientation, super, n, nr, p, q) {
@@ -200,8 +363,23 @@ dea <- function(x, y, data = NULL,
   sx <- projx - XRs[pk, , drop = FALSE]
   sy <- YRs[pk, , drop = FALSE] - projy
   sx[!ok, ] <- NA_real_; sy[!ok, ] <- NA_real_
+  ## A DMU with no dominating peer is INFEASIBLE, and must say so. This used to
+  ## return integer(n) -- status 0, "optimal" -- for every DMU including the
+  ## failures, so an NA score was indistinguishable from a solved one through
+  ## the documented `status` field and dea() had nothing to warn about. Every
+  ## other path in the package reports 2 on the same data; free disposal was
+  ## alone in not doing so.
+  ##
+  ## 2 is lpSolve's infeasibility code even though no LP is solved here: the
+  ## point of `status` is to mean the same thing across models, and the FDH
+  ## program genuinely has no feasible point when nothing dominates the
+  ## evaluated DMU.
+  ##
+  ## Self-referenced fits cannot reach this -- a DMU always dominates itself --
+  ## so this only fires against an external `xref`/`yref`, which is exactly the
+  ## case .dea_report_unsolved() already calls expected.
   list(eff = f$eff, lambda = L, sx = sx, sy = sy,
-       status = integer(n), sum_lambda = ifelse(ok, 1, NA_real_))
+       status = ifelse(ok, 0L, 2L), sum_lambda = ifelse(ok, 1, NA_real_))
 }
 
 ## ---------------------------------------------------------------------------
@@ -229,6 +407,14 @@ dea <- function(x, y, data = NULL,
            ". They must describe the same variables in the same order.",
            call. = FALSE)
     }
+    ## Columns are matched by name when both sides are named after the same
+    ## variables, as prices and directions are. They were matched by position
+    ## alone, so a data frame `xref` with the same columns in another order
+    ## scored every DMU against a technology with its inputs swapped, and
+    ## nothing warned. Names that share nothing (or none at all) keep the
+    ## positional reading.
+    XR <- .align_by_name(XR, colnames(X), "xref", "inputs in `x`")
+    YR <- .align_by_name(YR, colnames(Y), "yref", "outputs in `y`")
   }
   if (super && !self) {
     stop("super = TRUE removes each DMU from its own reference set, which is ",
@@ -239,7 +425,14 @@ dea <- function(x, y, data = NULL,
   if (!allow_negative) {
     .dea_check(XR, YR, require_positive, model)
     if (!self) .dea_check_eval(X, Y, require_positive, model)
+  } else {
+    ## The sign checks do not apply here, but the shape checks do. They lived
+    ## only in .dea_check(), so dea_ddf(x[1:9, ], y) with 10 rows of y ran on
+    ## mismatched rows instead of stopping.
+    .dea_check_rows(XR, YR, "xref", "yref")
+    if (!self) .dea_check_rows(X, Y, "x", "y")
   }
   list(X = X, Y = Y, XR = XR, YR = YR, self = self,
-       dmu = .dea_dmu_names(X, Y), ref = .dea_dmu_names(XR, YR))
+       dmu = .dea_dmu_names(X, Y, "x"),
+       ref = .dea_dmu_names(XR, YR, if (self) NULL else "xref"))
 }

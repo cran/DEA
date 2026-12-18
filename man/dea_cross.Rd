@@ -2,6 +2,7 @@
 \alias{dea_cross}
 \alias{print.dea_cross}
 \alias{summary.dea_cross}
+\alias{plot.dea_cross}
 \alias{efficiency.dea_cross}
 \alias{nobs.dea_cross}
 \title{Cross-efficiency}
@@ -16,7 +17,9 @@ dea_cross(x, y, data = NULL,
           secondary = c("benevolent", "aggressive", "none"),
           rts = c("crs", "vrs"),
           self = TRUE, scaling = TRUE,
-          xref = NULL, yref = NULL, dataref = NULL)
+          xref = NULL, yref = NULL, dataref = NULL, \dots)
+
+\method{plot}{dea_cross}(x, sort = TRUE, \dots)
 }
 \arguments{
 \item{x, y, data}{Inputs and outputs, in any of the forms accepted by
@@ -30,6 +33,9 @@ not the default.}
 \code{secondary = "none"}.}
 \item{self}{Whether a DMU's own appraisal counts in its mean. \code{FALSE}
 drops the diagonal, which is Doyle and Green's convention.}
+\item{sort}{For \code{plot}, order the DMUs by their cross-efficiency.
+\code{FALSE} keeps the data order.}
+\item{\dots}{In \code{plot()}, passed to the underlying plotting call. In the fitting functions, not used: present only so that arguments written for another DEA package -- \code{RTS}, \code{ORIENTATION}, \code{SLACK}, \code{W} from \pkg{Benchmarking}, \code{model} from \pkg{rDEA}, \code{maxslack} from \pkg{deaR} -- stop with an error that gives this package's spelling, rather than R's bare \dQuote{unused argument}.}
 \item{scaling, xref, yref, dataref}{As in \code{\link{dea}}. The reference set
 is the panel of \emph{raters}; separating it from \code{x}/\code{y} lets a
 fixed panel score newcomers.}
@@ -37,7 +43,12 @@ fixed panel score newcomers.}
 \value{
 An object of class \code{"dea_cross"}, a list whose components include:
 \item{eff}{The cross-efficiency of each DMU: the mean of the appraisals it
-receives.}
+receives. \code{NA}, with a warning, for a DMU that receives no usable
+appraisal --- which happens when every rater's weights value its inputs at
+zero, most often because its inputs are all zero and the ratio has no
+denominator. A DMU appraised by only some of the panel is averaged over those
+raters, and that too is warned about rather than left to be inferred from
+\code{cross_matrix}.}
 \item{cross_matrix}{The \eqn{n_{ref} \times n} matrix \eqn{E}, one row per
 rater and one column per rated DMU. Its diagonal is the ordinary DEA score.}
 \item{own}{Each DMU's ordinary DEA score, or \code{NULL} when the rated DMUs
@@ -46,7 +57,8 @@ are not among the raters.}
 DMU's self-appraisal exceeds what its peers award it. Large means a DMU that
 looks efficient only under weights nobody else would choose.}
 \item{spread}{The range of appraisals each DMU receives -- a direct measure of
-how much the answer depends on whose weights are used.}
+how much the answer depends on whose weights are used. \code{NA} where
+\code{eff} is.}
 \item{v, u, u0}{The weights each rater used.}
 }
 \details{
@@ -91,7 +103,7 @@ Society} 45, 567--578.
 \examples{
 X <- as.matrix(charnes1981[, paste0("x", 1:5)])
 Y <- as.matrix(charnes1981[, paste0("y", 1:3)])
-rownames(X) <- rownames(Y) <- charnes1981$site
+rownames(X) <- rownames(Y) <- make.unique(charnes1981$site)
 
 ben <- dea_cross(X, Y, secondary = "benevolent")
 agg <- dea_cross(X, Y, secondary = "aggressive")

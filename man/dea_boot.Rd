@@ -2,6 +2,7 @@
 \alias{dea_boot}
 \alias{print.dea_boot}
 \alias{summary.dea_boot}
+\alias{plot.dea_boot}
 \title{Bias correction and confidence intervals by the Simar-Wilson bootstrap}
 \description{
 The smoothed homogeneous bootstrap of Simar and Wilson (1998): bias-corrected
@@ -14,13 +15,20 @@ dea_boot(object, B = 2000, alpha = 0.05,
 
 \method{print}{dea_boot}(x, \dots)
 \method{summary}{dea_boot}(object, \dots)
+\method{plot}{dea_boot}(x, sort = TRUE, \dots)
 }
 \arguments{
 \item{object}{A fit from \code{\link{dea}}, scored against its own sample
-(no \code{xref}), not a super-efficiency or free-disposal-hull fit. For the
+(no \code{xref}), not a super-efficiency or free-disposal-hull fit. Fits from \code{\link{dea_nd}}, \code{\link{dea_wr}} and
+\code{\link{dea_categorical}} are refused: this procedure would re-solve them
+without their restrictions. For the
 \code{print} method, an object of class \code{"dea_boot"}.}
 \item{B}{Bootstrap replications. 2000 is the usual recommendation; each one
-costs a full DEA sweep, so the run is \code{B} times the cost of the fit.}
+costs a full DEA sweep. The run is not quite \code{B} times the cost of the
+fit, because the original fit and the reference technology are computed once
+and do not scale with \code{B}: measured, that fixed part is about half the
+cost of a \code{B = 200} run, so ten times the replications costs about five
+times the time rather than ten.}
 \item{alpha}{One minus the nominal coverage of the interval.}
 \item{bw}{Bandwidth for the kernel smoothing, as a rule name or a positive
 number. \code{"silverman"} is the robust normal-reference rule Simar and Wilson
@@ -30,9 +38,12 @@ use, applied to the reflected sample; the others are \code{\link[stats]{bw.nrd0}
 afterwards.}
 \item{ncores}{Replications run in parallel through \code{parallel::mclapply}
 when this exceeds 1. Not available on Windows; a request there runs serially
-with a message.}
+with a message. A parallel run is reproducible for a given \code{seed} and
+\code{ncores}, but does not give the same draws as a serial one.}
 \item{progress}{Print a counter while running serially.}
 \item{x}{An object of class \code{"dea_boot"}.}
+\item{sort}{For \code{plot}, order the DMUs by their bias-corrected
+estimate. \code{FALSE} keeps the data order.}
 \item{\dots}{Ignored.}
 }
 \value{
@@ -71,6 +82,141 @@ the bootstrap standard error. Their rule of thumb --- correct only when
 \eqn{\hat\theta - \theta}, inverted, and so is centred near
 \code{bias_corrected} rather than near \code{eff}.
 }
+\section{The algorithm, step by step}{
+Each step of Algorithm #1 of Simar and Wilson (1998), and what this function
+does for it. Stated explicitly because the details are where bootstrap
+procedures for frontier models differ from one another, and two implementations
+that describe themselves the same way can be doing different things.
+
+\enumerate{
+\item \emph{Fit.} \eqn{\hat\theta_i} for \eqn{i = 1, \dots, n} comes from the
+supplied \code{\link{dea}} object; it is not recomputed here. The fit must be
+scored against its own sample, because the procedure resamples the same units
+that span the technology.
+
+\item \emph{Reflect.} Form the \eqn{2n}-point set
+\eqn{\{\hat\theta_i\} \cup \{2 - \hat\theta_i\}}. This is exact in either
+orientation: \eqn{\theta \in (0, 1]} and \eqn{\phi \in [1, \infty)} both have
+their boundary at 1.
+
+\item \emph{Bandwidth.} \eqn{h} is computed on the reflected set of \eqn{2n}
+points, not on the \eqn{n} original scores. The default \code{"silverman"} is
+the robust normal-reference rule \eqn{0.9 \min(s, IQR/1.349)(2n)^{-1/5}}.
+The alternatives are offered because the choice is genuinely open --- the
+reflected density is bimodal enough that a normal reference oversmooths it ---
+and a positive number may be given directly.
+
+\item \emph{Resample and smooth.} Draw \eqn{\beta_i^*} with replacement from
+the reflected set and set
+\eqn{\tilde\theta_i^* = \bar\beta^* + (\beta_i^* + h\varepsilon_i - \bar\beta^*)/\sqrt{1 + h^2/s^2_{refl}}},
+with \eqn{\varepsilon_i} standard normal. The denominator is the variance
+correction: adding \eqn{h\varepsilon} inflates the variance by \eqn{h^2}, and
+without rescaling the pseudo-sample is overdispersed.
+
+\item \emph{Fold.} Map draws back across the boundary ---
+\eqn{\theta^* = 2 - \tilde\theta^*} where \eqn{\tilde\theta^* > 1} for an input
+orientation, and the mirror for an output orientation. The smoothed density is
+symmetric about 1 by construction, so folding is measure preserving and no mass
+crosses the boundary.
+
+\item \emph{Build the pseudo-sample.} Move each DMU along its own orientation
+so that its efficiency \emph{relative to the estimated frontier} becomes
+\eqn{\theta^*_i} instead of \eqn{\hat\theta_i}: \eqn{x^*_i = x_i \hat\theta_i / \theta^*_i}
+for an input orientation, \eqn{y^*_i = y_i \hat\theta_i / \theta^*_i} for an
+output one.
+
+\item \emph{Re-estimate.} The \strong{technology} is the pseudo-sample; the
+points \strong{evaluated} against it are the original observations. Scoring the
+pseudo-points against themselves would simply reproduce \eqn{\hat\theta}.
+
+\item \emph{Read off.} Over \code{B} replications:
+\eqn{bias = \mathrm{mean}(\hat\theta^*) - \hat\theta},
+\eqn{se = \mathrm{sd}(\hat\theta^*)}, and
+\code{bias_corrected} \eqn{= \hat\theta - bias = 2\hat\theta - \mathrm{mean}(\hat\theta^*)}.
+The interval is the percentile interval on \eqn{\hat\theta^* - \hat\theta}
+inverted, i.e. \eqn{2\hat\theta - q_{1-\alpha/2}} to
+\eqn{2\hat\theta - q_{\alpha/2}}, which is an interval for \eqn{\theta} rather
+than for \eqn{\hat\theta}.
+}
+
+Bootstrap scores routinely cross 1 --- \eqn{\theta^*} above it, \eqn{\phi^*}
+below --- because the pseudo-technology is a shrunken copy of the estimated one
+and an original observation need not lie inside it. That tail \emph{is} the
+interval, and it is not clamped.
+}
+
+\section{What is assumed, and when it fails}{
+\strong{Homogeneity.} This is the \emph{homogeneous} bootstrap: it assumes the
+distribution of inefficiency does not depend on the input-output mix, so that
+one common density of \eqn{\theta} may be resampled for every DMU. Where
+inefficiency varies systematically with the inputs --- large units
+systematically closer to the frontier than small ones, say --- the assumption
+fails and the procedure is not consistent. The remedy is the heterogeneous
+bootstrap of Simar and Wilson (2000), which conditions the resampled density on
+\eqn{(x, y)} and is \strong{not implemented here}.
+
+\strong{Checking homogeneity is harder than it looks.} The obvious check is to
+regress the estimated scores on the inputs and outputs and read off an F
+test. Do not: it rejects homogeneity on data that satisfy it, essentially
+always. Across 200 samples from \code{\link{dea_sim}}, which draws inefficiency
+independently of \eqn{x} by construction, that test rejected at the nominal 10,
+5 and 1 per cent levels in 100 per cent of samples. The reason is that the
+estimator manufactures the association being looked for --- the scores are not
+independent of one another, they are all measured against one frontier
+estimated from the whole sample, and the DEA bias is larger in sparse regions
+of the input space than in dense ones. On the samples above the correlation
+between \eqn{x} and the \emph{true} \eqn{\theta} is \eqn{+0.04} and the
+correlation between \eqn{x} and the \emph{estimated} \eqn{\hat\theta} is
+\eqn{-0.36}. This is the same dependence that invalidates conventional
+standard errors in two-stage DEA regression (Simar and Wilson, 2007).
+
+Replacing the F distribution with a null simulated from the fitted homogeneous
+model removes that objection but does not produce a usable test either; the
+measurement is in \code{horserace/homogeneity_experiment.R} of the package's
+development repository. So the assumption is documented here rather than
+tested, and a user who suspects it fails should treat the intervals with
+corresponding caution rather than look for a diagnostic in this package.
+
+\strong{Convexity.} The resampling scheme is built for the convex DEA
+estimator. Under \code{rts = "fdh"} the relevant procedure is the subsampling
+bootstrap of Jeong and Simar (2006), not this one, and \code{dea_boot} refuses
+a free-disposal-hull fit rather than returning something inapplicable.
+
+\strong{Super-efficiency.} Refused. The Andersen-Petersen score is not an
+estimator of a distance to the true frontier, so there is no bias to correct.
+
+\strong{Boundary DMUs.} The sampling distribution of a DMU estimated as
+efficient is one-sided, and intervals are hardest exactly there. Coverage
+should be judged separately for frontier and interior units rather than
+averaged; the harness in \code{horserace/} of the package's development
+repository reports the split for that reason, and the split is where this
+implementation's calibration actually lies. On a variable-returns design with
+two inputs and one output, 300 replications at \code{B = 200}, these intervals
+cover 0.887 of the frontier units and 0.593 of the interior ones at n = 50, and
+0.829 against 0.723 at n = 200, against a nominal 0.95. The frontier coverage
+is the best of the four implementations raced; the interior coverage is not.
+Read a single averaged coverage number for this or any other implementation
+with that in mind.
+
+\strong{More inputs and outputs.} Interior coverage falls fast with the
+dimension. At n = 200, output-oriented variable returns, it was 0.891 with two
+inputs and one output, 0.713 with two and two, and 0.501 with three and two,
+against a nominal 0.95 (100 replications each). \code{\link{dea_subsample}}
+covered 0.943 / 0.912 / 0.850 on the same fits; see its section
+"In more dimensions". With more than one output, or p + q above 3, prefer it
+for interior DMUs.
+
+\strong{Choosing \code{B}.} 2000 is the usual recommendation. Interval
+endpoints are sample quantiles, so a small \code{B} interpolates the tails from
+few order statistics, and going from 200 to 2000 is worth about +0.008 in
+coverage here -- real, measured over 300 replications on paired data, and small
+next to how far every implementation of this procedure sits below nominal. Cost
+is affine rather than linear in \code{B}: the original fit and the reference
+technology are computed once, and on the measured design they account for about
+half of a \code{B = 200} run, so raising \code{B} tenfold costs about five
+times the time.
+}
+
 \references{
 Simar, L. and Wilson, P. W. (1998). Sensitivity analysis of efficiency scores:
 how to bootstrap in nonparametric frontier models. \emph{Management Science}
@@ -79,8 +225,19 @@ how to bootstrap in nonparametric frontier models. \emph{Management Science}
 Simar, L. and Wilson, P. W. (2000). A general methodology for bootstrapping in
 nonparametric frontier models. \emph{Journal of Applied Statistics} 27,
 779--802.
+
+Simar, L. and Wilson, P. W. (2007). Estimation and inference in two-stage,
+semi-parametric models of production processes. \emph{Journal of Econometrics}
+136, 31--64.
+
+Jeong, S.-O. and Simar, L. (2006). Linearly interpolated FDH efficiency score
+for nonconvex frontiers. \emph{Journal of Multivariate Analysis} 97,
+2141--2161.
 }
-\seealso{\code{\link{dea}}, \code{\link{dea_rate}}}
+\seealso{\code{\link{dea_subsample}} for the m out of n alternative, which is
+what free disposal needs and what Simar and Wilson (2011) recommend when the
+full-sample bootstrap's consistency is in doubt; \code{\link{dea}},
+\code{\link{dea_rate}}}
 \examples{
 sim <- dea_sim(40, p = 1, q = 1, seed = 3)
 fit <- dea(sim$x, sim$y, rts = "vrs", orientation = "in")

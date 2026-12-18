@@ -15,6 +15,17 @@ test_that("x and y can be given four different ways, all equivalent", {
                unname(dea(s1$x, s1$y, rts = "vrs", slack = FALSE)$eff))
 })
 
+test_that("a formula refuses missing values rather than dropping the row", {
+  ## model.matrix()'s default na.omit once removed the row silently: an NA in
+  ## both x and y gave a fit with one DMU fewer and no warning, and an NA in x
+  ## alone failed on the row count with no mention of the NA.
+  d <- dea_sim(20, p = 1, q = 1, seed = 1)$data
+  both <- d; both$x1[3] <- NA; both$y1[3] <- NA
+  expect_error(dea(~ x1, ~ y1, data = both), "missing or non-finite")
+  xonly <- d; xonly$x1[3] <- NA
+  expect_error(dea(~ x1, ~ y1, data = xonly), "missing or non-finite")
+})
+
 test_that("row names become DMU names throughout", {
   s <- dea_sim(20, p = 1, q = 1, seed = 1)
   x <- s$x; y <- s$y
@@ -96,6 +107,14 @@ test_that("every model works when the reference set is a DIFFERENT SIZE", {
     expect_length(f$eff, 12L)
     expect_equal(dim(f$lambda), c(12L, 50L))
     ## Peers are drawn from the reference set, never from the evaluated one.
-    expect_setequal(colnames(f$lambda), ref$data |> nrow() |> seq_len() |> as.character())
+    expect_setequal(colnames(f$lambda), as.character(seq_len(nrow(ref$data))))
   }
+})
+
+## Regression tests for bugs fixed before 1.1.0 went to CRAN. See NEWS.md,
+## "Reliability".
+
+test_that("a string in the `data` position is an error everywhere", {
+  d <- toy(n = 20, p = 1, q = 1)
+  expect_error(dea_rts(d$x, d$y, "out"), "not the string \"out\"")
 })

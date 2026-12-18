@@ -46,16 +46,16 @@ test_that("dea_sbm() refuses data it cannot divide by", {
   expect_error(dea_sbm(d$x, y0), "no output at all|strictly positive")
 })
 
-test_that("results agree with an independent implementation", {
-  skip_if_not_installed("DJL")
-  d <- toy(n = 40, p = 2, q = 2, seed = 4)
+test_that("results agree with DJL's recorded answers", {
+  d   <- toy(n = 40, p = 2, q = 2, seed = 4)
+  ref <- ref_values("sbm_DJL.csv")
   for (rts in c("crs", "vrs")) {
     for (ori in c("none", "in", "out")) {
       ours <- dea_sbm(d$x, d$y, rts = rts, orientation = ori)
-      theirs <- suppressWarnings(suppressMessages(
-        DJL::dm.sbm(d$x, d$y, rts = rts, orientation = substr(ori, 1, 1))))
-      expect_equal(as.numeric(ours$eff), as.numeric(theirs$eff),
-                   tolerance = 1e-6, info = paste(rts, ori))
+      r <- ref[ref$rts == rts & ref$orientation == ori, ]
+      r <- r[order(r$dmu), ]
+      expect_equal(as.numeric(ours$eff), r$eff, tolerance = 1e-6,
+                   info = paste(rts, ori))
     }
   }
 })
@@ -91,4 +91,16 @@ test_that("an out-of-sample point outside the technology is NA, not a number", {
   ## dominates itself.
   self <- dea_sbm(ref$x, ref$y, rts = "vrs", orientation = "out")
   expect_true(all(is.finite(self$eff)))
+})
+
+## Regression tests for bugs fixed before 1.1.0 went to CRAN. See NEWS.md,
+## "Reliability".
+
+test_that("an oriented SBM does not mark a dominated DMU efficient", {
+  b <- suppressWarnings(dea_sbm(cbind(c(2, 2, 4)), cbind(c(1, 2, 1)),
+                                rts = "vrs", orientation = "in"))
+  expect_false(b$efficient[[1]])
+  expect_true(b$efficient[[2]])
+  n <- suppressWarnings(dea_sbm(toy()$x, toy()$y, rts = "vrs"))
+  expect_identical(unname(n$efficient), unname(n$eff == 1))
 })

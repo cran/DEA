@@ -57,27 +57,22 @@ test_that("scaling changes nothing in the price models", {
   expect_equal(a$optimal_q, b$optimal_q, tolerance = 1e-8)
 })
 
-test_that("the price models agree with Benchmarking on every technology", {
-  skip_if_not_installed("Benchmarking")
+test_that("the price models match Benchmarking's recorded optima", {
   d <- toy(25, p = 2, q = 2, returns = 0.9, seed = 12)
   n <- nrow(d$x)
   W <- matrix(rep(c(1.2, 0.8), each = n), n, 2)
   P <- matrix(rep(c(2.0, 3.1), each = n), n, 2)
-  map <- c(vrs = "vrs", crs = "crs", drs = "nirs", irs = "ndrs")
-  for (B in names(map)) {
-    co <- Benchmarking::cost.opt(d$x, d$y, W, RTS = B)
-    o1 <- dea_cost(d$x, d$y, W, rts = map[[B]])
-    expect_equal(unname(rowSums(co$xopt * W)), unname(o1$optimal),
-                 tolerance = 1e-8, info = B)
-    ro <- Benchmarking::revenue.opt(d$x, d$y, P, RTS = B)
-    o2 <- dea_revenue(d$x, d$y, P, rts = map[[B]])
-    expect_equal(unname(rowSums(ro$yopt * P)), unname(o2$optimal),
-                 tolerance = 1e-8, info = B)
+  ref <- ref_values("price_Benchmarking.csv")
+  for (rts in c("vrs", "crs", "nirs", "ndrs")) {
+    r <- ref[ref$rts == rts, ]; r <- r[order(r$dmu), ]
+    expect_equal(unname(dea_cost(d$x, d$y, W, rts = rts)$optimal),
+                 r$cost_opt, tolerance = 1e-8, info = rts)
+    expect_equal(unname(dea_revenue(d$x, d$y, P, rts = rts)$optimal),
+                 r$revenue_opt, tolerance = 1e-8, info = rts)
   }
-  po <- Benchmarking::profit.opt(d$x, d$y, W, P, RTS = "vrs")
-  o3 <- dea_profit(d$x, d$y, W, P, rts = "vrs")
-  expect_equal(unname(rowSums(po$yopt * P) - rowSums(po$xopt * W)),
-               unname(o3$profit_max), tolerance = 1e-8)
+  r <- ref[ref$rts == "vrs", ]; r <- r[order(r$dmu), ]
+  expect_equal(unname(dea_profit(d$x, d$y, W, P, rts = "vrs")$profit_max),
+               r$profit_max_vrs, tolerance = 1e-8)
 })
 
 test_that("profit is refused under constant and non-decreasing returns", {
@@ -96,6 +91,24 @@ test_that("a length-p price vector is one price list shared by every DMU", {
   a <- dea_cost(d$x, d$y, c(1.2, 0.8))
   b <- dea_cost(d$x, d$y, matrix(rep(c(1.2, 0.8), each = 30), 30, 2))
   expect_equal(a$eff, b$eff, tolerance = 1e-12)
+})
+
+test_that("named prices are matched to the variables by name, not position", {
+  ## Names were once ignored: c(capital = 5, labor = 1) against inputs
+  ## (labor, capital) priced labor at 5, and cost efficiency moved by 0.59.
+  d <- toy(30, p = 2, q = 1, returns = 0.9)
+  x <- d$x; colnames(x) <- c("labor", "capital")
+  ref <- dea_cost(x, d$y, c(1, 5))
+  expect_equal(dea_cost(x, d$y, c(capital = 5, labor = 1))$eff, ref$eff,
+               tolerance = 1e-12)
+  W <- matrix(c(5, 1), 30, 2, byrow = TRUE,
+              dimnames = list(NULL, c("capital", "labor")))
+  expect_equal(dea_cost(x, d$y, W)$eff, ref$eff, tolerance = 1e-12)
+  ## Names matching some variables but not all are refused, not guessed at.
+  expect_error(dea_cost(x, d$y, c(capital = 5, wages = 1)), "one to one")
+  ## Names unrelated to the variables keep the positional reading.
+  expect_equal(dea_cost(x, d$y, c(a = 1, b = 5))$eff, ref$eff,
+               tolerance = 1e-12)
 })
 
 test_that("ambiguous and impossible price arguments are refused", {

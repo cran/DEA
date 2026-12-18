@@ -24,7 +24,7 @@ efficiency(object, \dots)
 \method{efficiency}{dea}(object, type = c("natural", "score"), \dots)
 
 peers(object, \dots)
-\method{peers}{dea}(object, threshold = 1e-08, \dots)
+\method{peers}{dea}(object, threshold = 1e-08, count = FALSE, \dots)
 
 slacks(object, \dots)
 \method{slacks}{dea}(object, \dots)
@@ -47,15 +47,26 @@ multipliers(object, \dots)
 \eqn{(0, 1]} with 1 meaning efficient, which is what a table comparing models
 needs.}
 \item{threshold}{Intensity weights at or below this are not reported as peers.}
+\item{count}{For \code{peers()}: if \code{TRUE}, return one row per reference
+DMU with the number of \emph{other} DMUs whose reference set contains it, rather
+than the long table of peers.}
 \item{ngrid}{Number of grid points used to trace the frontier in
 \code{plot()}.}
 \item{\dots}{Passed to the underlying plot, or ignored.}
 }
 \value{
 \code{efficiency} and \code{nobs} return numeric vectors; \code{peers} returns
-a data frame with columns \code{dmu}, \code{peer} and \code{lambda};
+a data frame with columns \code{dmu}, \code{peer} and \code{lambda}, or with
+\code{count = TRUE} one with columns \code{peer}, \code{referenced_by} and
+\code{share} (\code{referenced_by} over the number of DMUs), most-referenced
+first. The \code{dmu} and \code{peer} columns hold the DMUs' names when the
+data had row names, and their row numbers (integers) when it did not, so
+\code{data$id[peers(fit)$peer]} indexes the right rows either way;
 \code{slacks} and \code{fitted} return matrices with one row per DMU.
 \code{print} and \code{summary} return their argument invisibly.
+\code{plot()} returns the traced frontier invisibly when there is one input and
+one output, and otherwise the plotted scores, with the drawn density (and
+its bandwidth \code{bw}) as attribute \code{"density"}.
 }
 \details{
 \code{efficiency(object, "score")} deliberately \emph{fails} for a directional
@@ -66,10 +77,21 @@ number that looks comparable to a Farrell score and is not.
 
 \code{fitted()} returns the frontier projection: where each DMU would sit if it
 were efficient. For a radial fit with slacks that is the radial projection with
-the remaining slack removed, so the result is a Pareto-Koopmans point.
+the remaining slack removed, so the result is a Pareto-Koopmans point. For a
+\code{\link{dea_nd}} fit only the discretionary variables are scaled, and the
+fixed ones move by their slack alone. For a \code{\link{dea_weak}} fit it is
+the point along the direction, with a column for each bad output; for a
+\code{\link{dea_undesirable}} fit by translation the bad output is reported
+in the caller's units rather than translated.
 
 \code{plot()} draws the estimated frontier when there is one input and one
-output, and the distribution of scores otherwise. The frontier is traced by
+output, and the distribution of scores otherwise: a histogram with a kernel
+density \emph{reflected at the frontier}. Scores have a hard boundary there and
+usually an atom on it, so an ordinary \code{density()} leaks probability past
+the boundary and is biased down exactly where the mass is. The reflection and
+the Silverman bandwidth are the ones \code{\link{dea_boot}} smooths with, so
+the curve is the density that procedure resamples from. Scores on both sides
+of the boundary (super-efficiency) get an ordinary density. The frontier is traced by
 \emph{evaluating} the fitted technology on a grid of input levels rather than
 by joining up the efficient DMUs, so the same code draws it correctly under
 every returns-to-scale assumption --- including the free disposal hull's
@@ -80,10 +102,32 @@ are.
 multiple optima, so \code{peers()} reports one valid benchmark set rather than
 the benchmark set. Efficiency scores are unique; the weights achieving them
 generally are not.
+
+\strong{Facet participation.} \code{peers(fit, count = TRUE)} tabulates how
+often each reference DMU appears in other DMUs' reference sets, which says
+which units are actually doing the enveloping. A DMU is not counted as its own
+referrer: every efficient DMU is its own projection, so that would add one to
+all of them and say nothing. \code{summary()} prints the top of this table.
+
+\strong{\code{summary()} names the efficient DMUs that envelop no one.} An
+efficient DMU that appears in no other DMU's reference set is efficient by
+default rather than by comparison: nothing in the sample is benchmarked against
+it, so nothing in the sample resembles it, and a mistyped value in it would
+show up in no other DMU's score. This is the cheap half of DEA's sensitivity to
+a single observation --- see \code{\link{dea_ladder}} for the other half, how
+much an inefficient DMU's score rests on any one of the units that do envelop
+it. Note that \dQuote{its own optimal \eqn{\lambda} is \eqn{e_o}} would be a
+different and empty statement: that is true of every efficient DMU.
 }
 \section{The multiplier form}{
-\code{multipliers()} returns one row per DMU: the weights \eqn{v} on the
-inputs, \eqn{u} on the outputs, and \eqn{u_0} where the technology has one.
+\code{multipliers()} returns one matrix, not a list: one row per DMU, and one
+column per weight, named \code{v_} followed by the input's name for the weights
+\eqn{v} on the inputs, \code{u_} followed by the output's name for the weights
+\eqn{u} on the outputs, and \code{u0} where the technology has an intercept. So
+with inputs \code{x1}, \code{x2} and outputs \code{y1}, \code{y2}, the columns
+are \code{v_x1}, \code{v_x2}, \code{u_y1}, \code{u_y2}, and
+\code{multipliers(fit)[, "v_x1"]} is the weight on \code{x1}. (The fit itself
+also keeps them as the fields \code{fit$v}, \code{fit$u} and \code{fit$u0}.)
 They are the prices that make the DMU look as good as it possibly can while
 valuing no reference DMU above break-even, and they satisfy \eqn{v'x_o = 1}
 (input orientation) in the caller's own units.
@@ -104,6 +148,7 @@ fit <- dea(sim$x, sim$y, rts = "vrs")
 summary(fit)
 head(efficiency(fit, "score"))
 head(peers(fit))
+head(peers(fit, count = TRUE))
 head(slacks(fit))
 head(fitted(fit))
 

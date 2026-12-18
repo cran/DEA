@@ -48,6 +48,7 @@ dea_boot <- function(object, B = 2000, alpha = 0.05,
     stop("`object` is a ", object$model, " fit; dea_boot() needs a radial ",
          "fit from dea().", call. = FALSE)
   }
+  .dea_require_plain_radial(object, "dea_boot")
   if (isTRUE(object$super)) {
     stop("The bootstrap does not apply to a super-efficiency fit: the ",
          "Andersen-Petersen score is not an estimator of a distance to the ",
@@ -56,8 +57,8 @@ dea_boot <- function(object, B = 2000, alpha = 0.05,
   if (identical(object$rts, "fdh")) {
     stop("The Simar-Wilson (1998) homogeneous bootstrap is built for the ",
          "convex DEA estimator. Under free disposal the relevant scheme is ",
-         "the subsampling bootstrap of Jeong and Simar (2006), which is not ",
-         "implemented here.", call. = FALSE)
+         "the subsampling bootstrap of Jeong and Simar (2006): use ",
+         "dea_subsample(), which accepts this fit.", call. = FALSE)
   }
   if (!is.numeric(B) || length(B) != 1L || B < 2) {
     stop("`B` must be a single number of bootstrap replications, at least 2.",
@@ -205,7 +206,16 @@ dea_boot <- function(object, B = 2000, alpha = 0.05,
             "available here; running serially.")
   }
   if (use_par) {
-    return(parallel::mclapply(seq_len(B), fn, mc.cores = ncores))
+    ## Forked workers used to inherit the parent's stream and reseed it from
+    ## the clock and their process ids, so `seed` gave different numbers on
+    ## every run once ncores > 1. Draw one integer from the caller's stream --
+    ## which `seed` has fixed -- and start the parallel streams from it, so a
+    ## run is reproducible for a given seed and ncores.
+    s <- sample.int(.Machine$integer.max, 1L)
+    old <- .rng_snapshot(); on.exit(.rng_restore(old), add = TRUE)
+    set.seed(s, kind = "L'Ecuyer-CMRG")
+    return(parallel::mclapply(seq_len(B), fn, mc.cores = ncores,
+                              mc.set.seed = TRUE))
   }
   out <- vector("list", B)
   for (b in seq_len(B)) {

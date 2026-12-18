@@ -1,3 +1,408 @@
+# DEA 1.1.0
+
+The first update on CRAN since 1.0.0 (September 2026). It collects the
+development versions 1.0.1 to 1.0.3, none of which went to CRAN, into one list
+written for a user of 1.0.0.
+
+## Behaviour change
+
+* **`dea_rts_test()` now uses m out of n subsampling by default.** Under a true
+  null, the 2002 bootstrap's mean-of-ratios test rejects 24.5% of the time with
+  three inputs and two outputs, at a nominal 5%, and `rDEA` does the same.
+  Subsampling stayed at or below nominal in every design measured.
+  `method = "bootstrap"` restores the old behaviour, and with one output and a
+  few hundred DMUs its mean of ratios is still the more powerful test. Under
+  subsampling, the observed statistics are unchanged but the p-values differ;
+  `table$p_value` and `table$scale_efficient` are `NA`, because a DMU appears in
+  only m/n of the subsamples; and below n = 8 the call stops and asks for `m` or
+  `method = "bootstrap"`.
+* **`peers()` labels unnamed DMUs by row number.** With no row names on the
+  data, its `dmu` and `peer` columns (and `dea_ladder()`'s `dropped`) were the
+  strings `"1"`, `"2"`, ...; they are now integers, so `data$id[peers(fit)$peer]`
+  picks the right rows instead of returning `NA` (indexing by a string looks
+  the string up as a name). Named data keeps its names. Comparisons such as
+  `p$peer == "3"` give the same answer as before. Found by the AI-assistant
+  evaluation, where a correct-looking answer indexed by the old labels.
+
+## What changes for code written against 1.0.0
+
+Checked by running 1.0.0 (from CRAN) and this version side by side, not
+inferred from the changelog.
+
+* **Every 1.0.0 call still runs, with one exception.** No argument of the
+  sixteen 1.0.0 functions was removed, renamed, reordered or given a new
+  default. The additions are `direction = "range"` in `dea_ddf()` and
+  `dea_profit()`, `frontier` and `frontier_par` in `dea_sim()`, and `count` in
+  `peers()`. The exception: a factor, character or date column among the
+  inputs, outputs or prices is now an error. 1.0.0 accepted it and gave wrong
+  numbers (see "Inputs and outputs must be numbers" below). Repeated row
+  names now draw a warning; the fit is unchanged. The peer labels of unnamed
+  data change type, from character to integer (above).
+* **The same calls give the same numbers.** Every model in 1.0.0, in both
+  orientations, with slacks, peers and multipliers, the three price models,
+  cross-efficiency, the simulator and the bootstrap at a fixed seed: 28
+  comparisons, all equal to 1e-8. The 1.0.0 test suite passes against this
+  version except one test that required a badly conditioned DMU to fail; it is
+  now recovered (below).
+* **Where an answer changes, 1.0.0's was wrong:**
+  * price vectors or matrices **named in a different order** from the
+    variables were applied by position, so `w = c(capital = 5, labor = 1)`
+    against inputs `(labor, capital)` priced labor at 5. Unnamed prices are
+    read by position, as before;
+  * a **formula over data with missing values** silently dropped those rows
+    (a 30-DMU fit came back with 29); it is now an error;
+  * DMUs the solver **failed on** came back as `NA` and are now recovered, and
+    `dea_cross()` no longer loses raters that way;
+  * `summary()`'s **peer counts** were one too high for every efficient DMU;
+  * the **`efficient` flag** depended on the units of the data, was `FALSE`
+    for every DMU under `super = TRUE`, and could mark a dominated DMU
+    efficient under FDH ties and in an oriented `dea_sbm()`;
+  * an **FDH score against a zero input** came back near 1e12 rather than
+    infeasible, and `plot()`'s **frontier line** was drawn `mean(y)` times too
+    high (all under "Reliability" below).
+  Scores are otherwise unchanged by these fixes.
+* `plot()` on a fit with more than one input or output returns the scores, as
+  before, and now also carries the drawn density as attribute `"density"`.
+
+## Arguments from other packages
+
+* `dea()`, `dea_sbm()`, `dea_ddf()`, `dea_add()`, `dea_rts()`, `dea_cost()`,
+  `dea_revenue()`, `dea_profit()`, `dea_cross()`, `dea_malmquist()` and
+  `dea_nd()` now take `...`, solely to catch arguments written for
+  Benchmarking, rDEA or deaR and stop with this package's spelling:
+  `RTS = "drs"` -> `rts = "nirs"`, `ORIENTATION = "in"` -> `orientation = "in"`,
+  `SLACK` -> `slack`, `DUAL` -> `multipliers = TRUE`, `DIRECT` -> `direction`,
+  `X`/`Y` -> `x`/`y`, `XREF`/`YREF` -> `xref`/`yref`, rDEA's `model = "input"`, deaR's `maxslack`,
+  `dmu_ref` and `make_deadata()` columns, and so on. Tuning arguments with no
+  counterpart say so. Any other unknown argument is still an error. Calls that
+  ran before give the same results.
+* A translated `RTS =` never names a technology the function then refuses:
+  `dea_profit(RTS = "crs")` now says that constant and non-decreasing returns
+  are not offered because maximum profit over a cone is unbounded, and points
+  to `"vrs"` or `"nirs"`; `dea_sbm(RTS = "fdh")` lists the technologies it does
+  take.
+* An `rts` or `orientation` VALUE spelled as another package spells it
+  (`"variable"`, `"constant"`, `"io"`, `"oo"`, `"output"`) is still an error, and
+  the error now names the value to write.
+* The README gains a "Common tasks" table, a function table covering
+  everything in this release, and "Coming from Benchmarking, rDEA or deaR",
+  which maps their calls onto these and says that the packages share the names
+  `dea()`, `peers()`, `slacks()` and `multipliers()`, so loading two of them
+  masks one with the other.
+
+## New functions
+
+* **`dea_rts_test()`**, the test of returns to scale for the sample as a whole
+  (Simar and Wilson 2002, 2011), under `h0 = "crs"`, `"nirs"` or `"ndrs"`. The
+  statistic lies in (0, 1] and the test rejects for small values in both
+  orientations; the p-value is (count + 1)/(B + 1), so it is never exactly 0.
+  Input-oriented, a DMU whose projection would need less of an input than any
+  DMU in the sample uses cannot be scored under variable returns, whatever the
+  true technology, so the test rejects a true null. Such DMUs are flagged in
+  `reachable`, and a warning fires when they are more than a quarter of the
+  sample.
+* **`dea_subsample()`**, m out of n subsampling intervals (Simar and Wilson
+  2011). It also covers free disposal, which `dea_boot()` refuses and now points
+  to it. *m* is chosen by minimum volatility, and `m_grid`, `endpoint_path` and
+  `volatility` are returned so the choice can be checked. A DMU can fall outside
+  a subsample's hull, so `n_valid` is reported per DMU, and an interval with
+  fewer than `ceiling(2/alpha)` valid draws is `NA` with a warning. It suits
+  interior DMUs in samples of a few hundred or more; it does not improve
+  coverage at the frontier.
+* **`dea_reg()`**, the two-stage efficiency regression of Simar and Wilson
+  (2007), Algorithms #1 and #2. The response is Shephard's distance (1 or
+  more), so a positive coefficient means less efficiency, and `print()` says so
+  on every fit. DMUs at 1 are dropped rather than censored, as the paper
+  prescribes; under Algorithm #2, the default, the refit uses the bias-corrected
+  scores, which put most of them back above 1.
+* **Panel data:** `dea_panel()`, the Malmquist productivity index
+  `dea_malmquist()`, and `dea_window()` for window analysis -- a rolling block
+  of periods pooled into one technology, which is what a panel too short to
+  discriminate period by period needs. Its `width` takes a vector, because no
+  theory picks the width and the standard advice is to try two or three.
+  `summary()` reports, per DMU, both the largest difference between scores of
+  the same DMU-period in different windows (`ldr`, the window's own
+  instability) and the total `range`, which also includes change over time.
+* **`dea_malmquist()` follows Färe, Grosskopf, Norris and Zhang (1994):** an
+  index above 1 is growth in both orientations. Output-oriented, that is the
+  reciprocal of `Benchmarking::malmq()`. The default is `rts = "crs"`; under
+  `"vrs"` the mixed-period terms can be infeasible, come back `NA` and are
+  counted per period pair, and the pure and scale split of efficiency change is
+  left out with a warning, since it is defined only for `"crs"`. Periods
+  follow a factor's levels and are otherwise sorted (so `"Q10"` comes before
+  `"Q2"`), and the panel prints the order it used. An unbalanced panel uses
+  the DMUs observed in both periods of a pair.
+* **Facet participation:** `peers(fit, count = TRUE)` tabulates how many
+  other DMUs are benchmarked against each reference DMU, which is what
+  `summary()` prints the top of. Those printed counts used to include each
+  efficient DMU referencing itself, so every one was one too high and
+  disagreed with the "enveloping no one" flag printed beside it.
+* **Partial frontiers:** `dea_orderm()` and `dea_orderalpha()`, the order-m
+  (Cazals, Florens and Simar 2002) and order-alpha (Aragon, Daouia and
+  Thomas-Agnan 2005) frontiers. A single extreme unit cannot drag them: with
+  one gross outlier in a 150-unit sample, the other units' FDH scores moved by
+  0.68 on average, their order-m scores by 0.22 and their order-alpha scores by
+  0.018. The order-m expectation is computed in closed form over the
+  empirical distribution rather than by Monte Carlo, so there is no simulation
+  noise and no number of draws to choose; tests check it against brute force,
+  and check that the limits equal `dea(rts = "fdh")` exactly.
+* **Robustness to a single observation:** `dea_ladder()`, the efficiency
+  ladder. It drops the peer a DMU's score leans on hardest, re-scores against
+  what is left, and repeats, so a score that rests on one reference unit is
+  visible as such. `summary()` on a fit now also names the efficient DMUs that
+  appear in **no other DMU's reference set** -- units nothing in the sample is
+  benchmarked against, efficient by default rather than by comparison, and in
+  which a mistyped value would show up in no other score.
+* **Weight restrictions:** `dea_wr()` and `dea_cone()`, with the constructors
+  `wr_bound()`, `wr_ratio()` and `wr_linear()`, combined with `c()`.
+  Restrictions are written in the caller's units. `dea_wr()` returns scores and
+  weights only: under restrictions the lambdas no longer project a DMU onto the
+  technology, so `peers()` and `slacks()` on it are errors that say so. A DMU
+  for which no weights satisfy the restrictions is `NA` with a warning.
+* **Environments and bad outputs:**
+  * `dea_nd()` handles non-discretionary variables: they stay at the DMU's own
+    level while the rest are scaled. Marking an output non-discretionary
+    prints a message, because the term usually means something else for
+    outputs.
+  * `dea_categorical()` scores a DMU in category *k* against categories 1 to
+    *k*, a higher category being a more favourable environment. The category
+    must be an ordered factor or a numeric rank, and an unordered factor is
+    refused. A category with fewer than 3(p + q) DMUs to compare against is
+    named in a warning.
+  * `dea_undesirable()` offers translation (Seiford and Zhu 2002) and the bad
+    output as an input (Hailu and Veeman 2001). Translation is refused outside
+    `rts = "vrs"` with `orientation = "in"`, the one case where the answer
+    does not depend on the constant chosen. It warns when the constant makes
+    the translated column nearly constant.
+  * `dea_weak()` is weak disposability (Chung, Färe and Grosskopf 1997). It
+    uses Kuosmanen's (2005) variable-returns technology by default, with Färe
+    and Grosskopf's available as `technology = "fare"`, and warns about any DMU
+    with good output and no bad output, which contradicts null-jointness.
+* **A new model:** `dea_mult()`, the multiplicative (piecewise Cobb-Douglas)
+  model. Its `ratio_x` and `ratio_y` give the factor by which each variable could
+  be multiplied. It is units invariant only under `rts = "vrs"`, the default;
+  other `rts` run with a warning. It assumes the technology is convex in logs,
+  and where it is not, the estimated frontier lies above the true one, as
+  `?dea_mult` explains.
+* **The directional distance function** gains the range direction
+  (`direction = "range"`, Portela, Thanassoulis and Simpson 2004), also in
+  `dea_profit()`. Under `rts = "vrs"`, `beta` lies in [0, 1] and does not move
+  when the data are shifted, so negative values need no translation. The range
+  is that of the reference set. A DMU outside it has that coordinate's
+  direction set to zero, and a DMU that is itself the ideal point gets
+  `beta = 0`, both with a warning; `dea_profit()` stops instead, since its
+  measure has no denominator there.
+
+## Documentation
+
+* **`multipliers()` is described as what it is: one matrix.** The README,
+  this file's map of the old API and the hints for Benchmarking and deaR
+  arguments said it "returns `v`, `u` and `u0`", which an AI assistant read as
+  a list and wrote `multipliers(fit)$v`. They, and the help page, now say one
+  matrix with a row per DMU and columns `v_<input>`, `u_<output>` and `u0`.
+  The function is unchanged.
+* **The Description no longer reads as if this package were archived.** It said
+  the package "succeeds the archived 'DEA' package", which an AI assistant read
+  as `DEA` itself being archived. It now says this is a new implementation
+  replacing version 0.1-2, which had been archived.
+* **The vignette covers the 1.1.0 additions:** subsampling intervals, the
+  two-stage regression on a sample with a known effect, the efficiency ladder,
+  partial frontiers against an added outlier, and weight restrictions on the
+  Program Follow Through data. It previously said weight restrictions were
+  not in this version. Its returns-to-scale example now runs on the simulated
+  sample its text describes, not on `charnes1981`.
+* **Measured size, power and coverage** are reported for the bootstrap, the
+  returns-to-scale test and subsampling, including the designs where they fail.
+  `?dea_rts_test`, `?dea_boot` and `?dea_subsample` say where each can and
+  cannot be trusted.
+* **`?dea_boot` maps onto the published algorithm.** It ties each step of
+  Simar and Wilson's (1998) Algorithm #1 to the code, and states that this is
+  the homogeneous bootstrap, which is not consistent where inefficiency depends
+  on the input-output mix, and why regressing scores on the inputs cannot test
+  that. It also corrects its claim that cost is linear in `B`: about half of a
+  `B = 200` run is fixed cost.
+* **`?dea` documents every status code and `mult_status`**, the multiplier
+  program's status, which was returned but never described.
+* **Attaching the package prints its version and points to `citation("DEA")`.**
+  The citation now reads the version from the DESCRIPTION instead of claiming
+  1.0.0, and splits author names so BibTeX styles cite "Bernstein et al.".
+
+## Reliability
+
+* **`efficient` no longer depends on the units of the data.** The slack
+  tolerance was applied after slacks were converted back to the caller's
+  units, so multiplying every column by 1000 turned 2 of 50 DMUs from
+  efficient to not. It is now applied in the solver's scaled units, in
+  `dea()`, `dea_nd()`, `dea_categorical()` and `dea_sbm()`.
+* **`super = TRUE` marks the efficient DMUs.** `efficient` was `eff == 1`, and
+  a super-efficient DMU scores past 1, so it was `FALSE` for every DMU. It is
+  now the radial judgement on the super-efficiency scale, and `TRUE` where the
+  program is infeasible, which under super-efficiency only an efficient DMU
+  can be.
+* **Super-efficiency multipliers are bounded.** The DMU's own constraint was
+  relaxed by a right-hand side of 1e30, and on a degenerate optimum the solver
+  could stop at that vertex: one DMU of a 40-DMU vrs fit got u = 8.8e13 and
+  u0 = 3.0e14. Scores were right. The constraint is now removed outright.
+* **FDH ties no longer hide a dominating peer.** Among peers tied at the
+  optimal ratio the first was taken, and when that was the DMU itself it
+  reported zero slack: `dea(c(1, 1, 2, 3), c(1, 2, 1, 3), rts = "fdh")`
+  marked DMU 1 efficient beside DMU 2, which uses the same input and makes
+  more. The peer leaving the most slack is now taken.
+* **FDH reads a zero input as out of reach.** A zero was floored at 1e-12, so
+  a DMU with a zero input scored against peers using some of it got a score
+  near 1e12. Those peers are now unreachable and, with none other, the DMU is
+  reported infeasible. `dea_orderm()` and `dea_orderalpha()` share the change.
+* **`plot()` draws the right frontier.** The line was `mean(y)` times too high
+  on every 1-input 1-output fit since 1.0.0, and was built from the evaluated
+  DMUs rather than `xref`/`yref`.
+* **An oriented `dea_sbm()` checks both sides' slacks.** It sees only its own
+  side, so a DMU with output slack scored 1 input-oriented and was marked
+  efficient. DMUs scoring 1 are now checked against the non-oriented measure.
+* **`dea_subsample()` on an FDH fit subsamples FDH.** It solved the convex vrs
+  program on every subsample instead.
+* **`seed` reproduces a parallel run.** With `ncores > 1`, `dea_boot()`,
+  `dea_subsample()` and `dea_rts_test()` gave different numbers at the same
+  seed. Parallel streams now start from the seed, so a run is reproducible for
+  a given seed and `ncores`.
+* **`dea_reg(seed = )` restores the caller's random stream**, as the other
+  functions taking `seed` already did.
+* **`dea_cone()` takes `xref`, `yref` and `dataref`.** Passed through `...`,
+  they reached `dea()` untransformed, so the evaluated DMUs were in cone units
+  and the reference set was not, and every score was wrong.
+* **A string in the `data` position is an error in every function.**
+  `dea_rts(x, y, "out")` used to put `"out"` in `data`, ignore it, and run the
+  input orientation.
+* **`dea_ddf()` and `dea_profit()` check that `x` and `y` have the same
+  number of rows.** The check was skipped with the sign checks they do not
+  need.
+* **An unbounded program is reported as unbounded.** lpSolve's status 3 was
+  reported as a numerical failure with advice to rescale; the usual cause is
+  an evaluated DMU with zero in every output, scored output-oriented against an
+  external reference set.
+* **`dea_add(measure = "ram")` warns when a score falls below 0**, which
+  happens under `rts` other than `"vrs"`, where a slack can exceed its
+  variable's range. The help page said RAM was always in `[0, 1]`.
+* **`dea_boot()`, `dea_subsample()`, `dea_reg()` and `dea_ladder()` refuse
+  fits from `dea_nd()`, `dea_wr()` and `dea_categorical()`.** All four re-solve
+  the fit as plain radial DEA, and these fits also carry model `"radial"`, so
+  they were accepted and their non-discretionary variables, weight
+  restrictions or category nesting were silently dropped: the ladder of a
+  `dea_nd()` fit jumped on its first rung to the unrestricted score, and
+  `dea_boot()` reported negative bias for some DMUs. A categorical fit was
+  refused before, but with a message about `xref`/`yref` it never had.
+* **`xref` and `yref` columns are matched by name.** They were matched by
+  position alone, so a data frame `xref` holding the same inputs in another
+  order was read with its columns swapped: on a 30-DMU example every score
+  changed, by up to 2.3, and nothing warned. Names that are the same variables
+  in another order are now lined up, names that only partly match are an
+  error, and unnamed or unrelated names keep the positional reading.
+* **`fitted()` on a `dea_nd()` fit keeps the fixed variables fixed.** It
+  scaled every input by the score, non-discretionary ones included, and then
+  took off their slack, which is measured from the observed level: 21 of 30
+  projected inputs came out negative on one example.
+* **`fitted()` works on a `dea_weak()` fit**, where it stopped with a
+  `dimnames` error. It returns the point along the direction, with a column
+  for each bad output. On a `dea_undesirable()` fit by translation it reports
+  the bad output in the caller's units instead of `trans - bad`.
+* **`slacks()` and `multipliers()` give a usable reason.** They told the
+  caller of `dea_sbm()`, `dea_add()`, `dea_nd()` and others to refit with
+  `multipliers = TRUE`, an argument those functions do not have; told a
+  super-efficiency fit to refit with `slack = TRUE`, which super-efficiency
+  ignores; and told a `dea_weak()` fit to refit `dea()`.
+* **Inputs and outputs must be numbers.** A data frame with a factor or
+  character column used to be converted as text, which cut every number to 7
+  significant digits (2.123456789 became 2.123457) and replaced a factor with
+  its labels; a formula with a factor quietly added 0/1 dummy inputs. Such a
+  column is now refused by name. In `dea_reg()`, a factor in a `z` formula
+  still enters as dummy variables.
+* **Repeated unit names now warn.** Scores, peers and lambdas label units by
+  name, so two units with the same row name could not be told apart. Fits are
+  unchanged; the warning names the repeats and suggests `make.unique()`.
+* **Numerical failures are recovered and reported.** In 1.0.0, 56 of the
+  1200 DMUs of one variable-returns fit failed in the solver and came back as
+  `NA`, and `dea()` said nothing; a failed slack stage even left `status` at 0
+  with `efficient` quietly `NA`. Every sweep, the multiplier programs, the
+  oriented `dea_sbm()`, `dea_add()`, `dea_ddf()` and the price models included,
+  now retries on a reused, a fresh and a rescaled program and finally with the
+  primal simplex, and on a self-referenced fit it retries a false
+  "infeasible". Any DMU still unsolved is warned about, never returned as a
+  silent `NA`.
+* **Free disposal reports a DMU with no dominating peer.** Against an external
+  `xref`/`yref`, `rts = "fdh"` returned status 0 for every DMU, including those
+  with no score; they now get status 2 and a warning, as the other models do.
+* **`dea_cross()` no longer loses raters** to solver failures in its secondary
+  program. A DMU no rater can appraise (all inputs zero) is `NA` with a
+  warning instead of `NaN` and `-Inf`, and a DMU appraised by only part of the
+  panel is warned about.
+* **`plot()` has a method for every result class.** On `dea_price`,
+  `dea_cross` and `dea_sim` objects it used to draw the raw inputs against the
+  raw outputs, and on `dea_rts` and `dea_boot` objects it failed with an error
+  about `plot.default`. Each class now draws what it is for and returns the
+  plotted data invisibly.
+* **`plot()` of scores draws a density reflected at the frontier.** For more
+  than one input or output it drew a histogram alone; it now overlays the
+  kernel density that `dea_boot()` resamples from, reflected at the boundary
+  so no probability leaks past 1 (or 0 for an inefficiency measure). The
+  return value is still the score vector, with the density as an attribute.
+* **`summary()` on a `dea_window()` result no longer merges observations
+  whose labels paste alike.** Its `ldr` grouped scores by `interaction()`
+  levels, which join with `"."`, so id `"a.b"` in period `"1"` and id `"a"` in
+  period `"b.1"` were one cell and `ldr` could exceed the DMU's total range.
+* **Named prices and directions are matched by name.** `dea_cost()`,
+  `dea_revenue()` and `dea_profit()` used price vectors and matrices in
+  position order and then overwrote their names, so `w = c(capital = 5,
+  labor = 1)` against inputs `(labor, capital)` priced labor at 5; one test
+  moved cost efficiency by 0.59. The same held for a numeric `direction` in
+  `dea_ddf()` and `dea_weak()`. Names that are the variables' names in any
+  order are now honoured, names that match only some of them are an error,
+  and unnamed input keeps the documented positional reading.
+* **`wr_linear()` with two variables means what it says.** A length-2
+  coefficient vector whose first entry was a valid index was read as the
+  (index, coefficient) shorthand `wr_bound()` used internally, so with two
+  inputs `wr_linear(v = c(1, -2))`, meaning v1 - 2 v2 <= 0, became the vacuous
+  -2 v1 <= 0; scores moved by 0.51. `wr_bound()` now stores its term as a
+  matrix row and a plain vector is always dense coefficients.
+* **`dea_reg()` refuses a fit scored against an external reference set**, as
+  `dea_boot()` and `dea_subsample()` already did. Its bias correction builds
+  the pseudo-technology from the evaluated sample, so such a fit was corrected
+  against the wrong frontier and returned estimates without a warning. `L1`
+  and `L2` are now checked: zero once gave a misleading "failed to converge"
+  or an internal error.
+* **A formula no longer drops rows with missing values.** `x = ~ x1 + x2`
+  went through `model.matrix()`'s default `na.omit`, so an `NA` in both `x`
+  and `y` gave a fit with one DMU fewer and no warning, and an `NA` in one of
+  them failed on a row count. Missing values are now refused, as they are for
+  every other way of passing data.
+* **`dea_reg()` warns when its truncated regression does not converge.** It
+  used to return the optimiser's last point without a word at fit time. The
+  usual cause is not the optimiser: when the inefficiencies look exponential
+  rather than truncated normal, the likelihood has no interior maximum and the
+  fit slides along a ridge toward a very negative intercept. The bootstrap's
+  warning now says the same when more than 5% of replications fail, because
+  the dropped ones are not a random subset. The example in `?dea_reg` drew
+  exponential inefficiencies and lost a quarter of its replications this way;
+  it now uses the truncated normal design the model assumes.
+* **`dea_ladder()` audits the DMU it was asked about when `dmu` is a factor.**
+  A factor was used as a row index through its level code, silently auditing
+  another DMU; it is now matched by name. A non-whole index such as `2.5` is
+  an error instead of being truncated.
+* **No rival DEA package is a dependency.** `Benchmarking` and `DJL` are gone
+  from Suggests, so installing `DEA` pulls in only `lpSolveAPI`. Their answers
+  are recorded in `tests/testthat/reference/`, so the comparison against them
+  runs on every machine instead of being skipped where they are not installed.
+
+## Performance
+
+* **`dea(multipliers = TRUE, slack = FALSE, peers = FALSE)` solves one
+  program per DMU instead of two.** Nothing in that combination needs the
+  envelopment program: the score is the multiplier program's optimal value by
+  duality, and `sum_lambda` is the sum of its dual prices. About 1.5x faster
+  at n = 120, p = 3, q = 2, and `dea_cross()`, which uses exactly this call,
+  gains the same. The two optima agree to solver tolerance (about 1e-11), not
+  exactly, so `eff` can differ in the last digits from a fit that asks for
+  peers; a test pins the agreement. Super-efficiency and free disposal keep
+  the envelopment program.
+
 # DEA 1.0.0
 
 First release.
@@ -16,7 +421,7 @@ different:
 | `DEA` 0.1-2 | here |
 |---|---|
 | `dea.ccr.io.env()`, `dea.ccr.oo.env()`, `dea.bcc.io.env()`, `dea.bcc.oo.env()` | `dea(rts = "crs" / "vrs", orientation = "in" / "out")` |
-| `dea.ccr.io.mul()`, `dea.ccr.oo.mul()`, `dea.bcc.io.mul()`, `dea.bcc.oo.mul()` | `dea(..., multipliers = TRUE)`, then `multipliers(fit)` for `v` and `u` |
+| `dea.ccr.io.mul()`, `dea.ccr.oo.mul()`, `dea.bcc.io.mul()`, `dea.bcc.oo.mul()` | `dea(..., multipliers = TRUE)`, then `multipliers(fit)`: one matrix, columns `v_<input>` and `u_<output>` |
 | `dea.sbm.ccr()`, `dea.sbm.ccr.io()`, `dea.sbm.ccr.oo()`, `dea.sbm.bcc()`, `dea.sbm.bcc.io()`, `dea.sbm.bcc.oo()` | `dea_sbm(rts = "crs" / "vrs", orientation = "none" / "in" / "out")` |
 | `dea.add.env()` | `dea_add(measure = "unweighted")`, plus the normalized RAM and MIP measures |
 | `dea.add.mul()` | `dea_add()` for the slacks; `dea(..., multipliers = TRUE)` for the supporting weights |
